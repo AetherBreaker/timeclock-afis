@@ -29,3 +29,7 @@
   inherits         = "release"
   overflow-checks  = true
   debug-assertions = true
+
+[[test]]
+  name              = "parity_feed"
+  required-features = ["stages"]
