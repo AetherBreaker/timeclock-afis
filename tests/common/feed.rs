@@ -6,10 +6,9 @@ use std::io::Read;
 use std::path::Path;
 
 use ciborium::Value;
-use timeclock_afis::extract::SkeletonKind;
 use timeclock_afis::extract::blocks::{BlockGrid, Blocks};
 use timeclock_afis::extract::histogram::Histograms;
-use timeclock_afis::extract::skeleton::{Skeleton, SkeletonMinutia};
+use timeclock_afis::extract::skeleton::Skeleton;
 use timeclock_afis::geometry::{Point, Vec2};
 use timeclock_afis::grid::Grid;
 use timeclock_afis::matcher::{Edge, Pair, Probe, ScoreDetail};
@@ -596,7 +595,7 @@ pub fn skeleton_key(value: &Value) -> SkeletonKey {
     }
 }
 
-/// The key Java would write for `skeleton`. Only directions a minutia lists are reached, so detached ridges drop out.
+/// The key Java would write for `skeleton`: every ridge once, from the minutia listing its forward direction.
 impl From<&Skeleton> for SkeletonKey {
     fn from(skeleton: &Skeleton) -> Self {
         SkeletonKey {
@@ -609,7 +608,7 @@ impl From<&Skeleton> for SkeletonKey {
                 .flat_map(|m| &m.ridges)
                 .filter(|directed| !directed.reversed)
                 .map(|directed| {
-                    let ridge = &skeleton.ridges[directed.ridge];
+                    let ridge = skeleton.ridge(directed.ridge);
                     KeyRidge {
                         start: ridge.start,
                         end: ridge.end,
@@ -619,30 +618,6 @@ impl From<&Skeleton> for SkeletonKey {
                 .collect(),
         }
     }
-}
-
-/// A skeleton that writes `key`. The key does not say where a ridge's reversed direction sits in its end minutia's
-/// ridge list, so the ridges are attached in key order: each minutia lists its own ridges in key order, but the reversed
-/// directions interleave with them as key order puts them, which need not be Java's in-memory order.
-pub fn skeleton(key: &SkeletonKey, kind: SkeletonKind) -> Skeleton {
-    let mut skeleton = Skeleton {
-        kind,
-        width: key.width,
-        height: key.height,
-        minutiae: key
-            .minutiae
-            .iter()
-            .map(|&position| SkeletonMinutia {
-                position,
-                ridges: Vec::new(),
-            })
-            .collect(),
-        ridges: Vec::new(),
-    };
-    for ridge in &key.ridges {
-        skeleton.add_ridge(ridge.points.clone(), ridge.start, ridge.end);
-    }
-    skeleton
 }
 
 /// Asserts two skeleton keys are equal, naming the first differing minutia or ridge by index, never its points.

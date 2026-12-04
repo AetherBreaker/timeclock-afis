@@ -8,9 +8,10 @@ use std::path::Path;
 use common::ScanRef;
 use common::feed::{self, Feed, KeyRidge, SkeletonKey};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
+use timeclock_afis::extract::skeleton::Skeleton;
 use timeclock_afis::extract::{
     SkeletonKind, binarize, equalize, histogram, image, orientation, segmentation, skeleton,
-    smoothing, thinning,
+    skeleton_filters, smoothing, thinning,
 };
 use timeclock_afis::geometry::Point;
 use timeclock_afis::grid::Grid;
@@ -685,8 +686,7 @@ fn thinning_blank() {
     }
 }
 
-/// Both skeletons, `{p}thinned-skeleton` → `{p}traced-skeleton`, compared whole in the key's order. The key also converts
-/// back to a skeleton that writes it unchanged, which Task 14's filter tests start from.
+/// Both skeletons, `{p}thinned-skeleton` → `{p}traced-skeleton`, compared whole in the key's order.
 #[test]
 fn trace() {
     let Some(data) = common::data_dir() else {
@@ -704,11 +704,6 @@ fn trace() {
             let traced = skeleton::trace(&thinned, kind);
             assert_eq!(traced.kind, kind, "{context}");
             feed::assert_skeleton_eq(&SkeletonKey::from(&traced), &expected, &context);
-            feed::assert_skeleton_eq(
-                &SkeletonKey::from(&feed::skeleton(&expected, kind)),
-                &expected,
-                &format!("{context} round trip"),
-            );
             checked += 1;
         }
     }
@@ -861,5 +856,184 @@ fn trace_blank() {
     let mut lone = Grid::new(5, 5, false);
     lone[(2, 2)] = true;
     let traced = skeleton::trace(&lone, SkeletonKind::Ridges);
-    assert!(traced.minutiae.is_empty() && traced.ridges.is_empty());
+    let key = SkeletonKey::from(&traced);
+    assert!(key.minutiae.is_empty() && key.ridges.is_empty());
+}
+
+type Filter = fn(&mut Skeleton);
+
+/// The skeleton filters in Java's order, each with the key Java logs after it.
+const FILTERS: [(&str, Filter); 5] = [
+    ("removed-dots", skeleton_filters::remove_dots),
+    ("removed-pores", skeleton_filters::remove_pores),
+    ("removed-gaps", skeleton_filters::remove_gaps),
+    ("removed-tails", skeleton_filters::remove_tails),
+    ("removed-fragments", skeleton_filters::remove_fragments),
+];
+
+/// Applies the first `count` filters to Rust's own trace of each dev skeleton's `{p}thinned-skeleton`, comparing the
+/// result with every filter's key in turn. It does not start from the previous key: a key cannot rebuild Java's
+/// in-memory ridge order, which the knot filter reads when two ridges tie on length.
+fn check_filters(count: usize) {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        for (prefix, kind) in [
+            ("ridges-", SkeletonKind::Ridges),
+            ("valleys-", SkeletonKind::Valleys),
+        ] {
+            let thinned = feed::bool_grid(&feed.value(&format!("{prefix}thinned-skeleton")));
+            let mut skeleton = skeleton::trace(&thinned, kind);
+            for (key, filter) in &FILTERS[..count] {
+                filter(&mut skeleton);
+                let expected = feed::skeleton_key(&feed.value(&format!("{prefix}{key}")));
+                feed::assert_skeleton_eq(
+                    &SkeletonKey::from(&skeleton),
+                    &expected,
+                    &format!("{id} {prefix}{key}"),
+                );
+            }
+            checked += 1;
+        }
+    }
+    println!(
+        "{checked} skeletons checked through {}",
+        FILTERS[count - 1].0
+    );
+}
+
+#[test]
+fn remove_dots() {
+    check_filters(1);
+}
+
+#[test]
+fn remove_pores() {
+    check_filters(2);
+}
+
+#[test]
+fn remove_gaps() {
+    check_filters(3);
+}
+
+#[test]
+fn remove_tails() {
+    check_filters(4);
+}
+
+#[test]
+fn remove_fragments() {
+    check_filters(5);
+}
+
+/// The points from `start` to `end`, both included, along a row.
+fn row(y: i32, start: i32, end: i32) -> Vec<Point> {
+    let step = if end >= start { 1 } else { -1 };
+    (0..=(end - start).abs())
+        .map(|i| Point::new(start + step * i, y))
+        .collect()
+}
+
+/// Degenerate skeletons go through every filter alone and through the whole chain without panicking: nothing; a lone
+/// minutia (a dot); one short ridge (a fragment); a lone loop, whose minutia lists one ridge twice, so the knot filter
+/// must not take it for two ridges and the fragment filter does not see an end.
+#[test]
+fn filters_degenerate() {
+    let p = Point::new;
+    let blank = Skeleton::new(SkeletonKind::Ridges, 12, 6);
+    let mut dot = blank.clone();
+    dot.add_minutia(p(2, 2));
+    let mut short = blank.clone();
+    let (a, b) = (short.add_minutia(p(1, 1)), short.add_minutia(p(3, 1)));
+    short.add_ridge(row(1, 1, 3), a, b);
+    let mut ring = blank.clone();
+    let m = ring.add_minutia(p(2, 2));
+    let loop_points = vec![
+        p(2, 2),
+        p(3, 2),
+        p(4, 3),
+        p(3, 4),
+        p(2, 4),
+        p(1, 3),
+        p(2, 2),
+    ];
+    ring.add_ridge(loop_points.clone(), m, m);
+    let empty = SkeletonKey {
+        width: 12,
+        height: 6,
+        minutiae: vec![],
+        ridges: vec![],
+    };
+    let ring_key = SkeletonKey {
+        minutiae: vec![p(2, 2)],
+        ridges: vec![KeyRidge {
+            start: 0,
+            end: 0,
+            points: loop_points,
+        }],
+        ..empty
+    };
+    for (name, input, expected) in [
+        ("blank", &blank, &empty),
+        ("dot", &dot, &empty),
+        ("short ridge", &short, &empty),
+        ("ring", &ring, &ring_key),
+    ] {
+        for (_, filter) in FILTERS {
+            filter(&mut input.clone());
+        }
+        let mut chained = input.clone();
+        for (_, filter) in FILTERS {
+            filter(&mut chained);
+        }
+        assert_eq!(&SkeletonKey::from(&chained), expected, "{name}");
+    }
+}
+
+/// The knot filter (run here by the pore filter, which finds no pore) joins a minutia's two ridges into the longer one,
+/// kept in its own direction; on a tie, into the first one listed. Minutia 1 lists ridge 0 (to minutia 0) then ridge 1
+/// (to minutia 2), both leaving it.
+#[test]
+fn knot_joins_into_longer_ridge() {
+    let p = Point::new;
+    // (ridge 0's far end, expected key ridge): ridge 1 runs to x 9, so a far end at x 1 ties, one at x 3 is shorter.
+    for (far, expected) in [
+        (
+            1,
+            KeyRidge {
+                start: 1,
+                end: 0,
+                points: row(1, 9, 1),
+            },
+        ),
+        (
+            3,
+            KeyRidge {
+                start: 0,
+                end: 1,
+                points: row(1, 3, 9),
+            },
+        ),
+    ] {
+        let mut knot = Skeleton::new(SkeletonKind::Valleys, 12, 3);
+        let m0 = knot.add_minutia(p(far, 1));
+        let m1 = knot.add_minutia(p(5, 1));
+        let m2 = knot.add_minutia(p(9, 1));
+        knot.add_ridge(row(1, 5, far), m1, m0);
+        knot.add_ridge(row(1, 5, 9), m1, m2);
+        skeleton_filters::remove_pores(&mut knot);
+        assert_eq!(
+            SkeletonKey::from(&knot),
+            SkeletonKey {
+                width: 12,
+                height: 3,
+                minutiae: vec![p(far, 1), p(9, 1)],
+                ridges: vec![expected],
+            },
+            "far end x {far}"
+        );
+    }
 }
