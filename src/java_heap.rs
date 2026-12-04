@@ -13,7 +13,10 @@ pub struct JavaHeap<T> {
 impl<T> JavaHeap<T> {
     /// An empty heap popping the least item by `cmp` first.
     pub fn new(cmp: fn(&T, &T) -> Ordering) -> Self {
-        Self { items: Vec::new(), cmp }
+        Self {
+            items: Vec::new(),
+            cmp,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -57,7 +60,9 @@ impl<T> JavaHeap<T> {
                 break;
             }
             let right = left + 1;
-            let child = if right < len && (self.cmp)(&self.items[left], &self.items[right]) == Ordering::Greater {
+            let child = if right < len
+                && (self.cmp)(&self.items[left], &self.items[right]) == Ordering::Greater
+            {
                 right
             } else {
                 left

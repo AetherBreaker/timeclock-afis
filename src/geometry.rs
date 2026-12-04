@@ -18,7 +18,10 @@ impl Point {
     }
 
     pub fn to_vec2(self) -> Vec2 {
-        Vec2 { x: f64::from(self.x), y: f64::from(self.y) }
+        Vec2 {
+            x: f64::from(self.x),
+            y: f64::from(self.y),
+        }
     }
 }
 
@@ -38,21 +41,30 @@ impl PartialOrd for Point {
 impl Add for Point {
     type Output = Self;
     fn add(self, other: Self) -> Self {
-        Self { x: self.x + other.x, y: self.y + other.y }
+        Self {
+            x: self.x + other.x,
+            y: self.y + other.y,
+        }
     }
 }
 
 impl Sub for Point {
     type Output = Self;
     fn sub(self, other: Self) -> Self {
-        Self { x: self.x - other.x, y: self.y - other.y }
+        Self {
+            x: self.x - other.x,
+            y: self.y - other.y,
+        }
     }
 }
 
 impl Neg for Point {
     type Output = Self;
     fn neg(self) -> Self {
-        Self { x: -self.x, y: -self.y }
+        Self {
+            x: -self.x,
+            y: -self.y,
+        }
     }
 }
 
@@ -66,12 +78,18 @@ pub struct Vec2 {
 impl Vec2 {
     /// `factor * self`, multiplying in Java's operand order.
     pub fn scale(self, factor: f64) -> Self {
-        Self { x: factor * self.x, y: factor * self.y }
+        Self {
+            x: factor * self.x,
+            y: factor * self.y,
+        }
     }
 
     /// Nearest integer point, rounding as Java's `Math.round` and narrowing to `i32` with wrap-around as `(int)` does.
     pub fn round(self) -> Point {
-        Point { x: round_half_up(self.x) as i32, y: round_half_up(self.y) as i32 }
+        Point {
+            x: round_half_up(self.x) as i32,
+            y: round_half_up(self.y) as i32,
+        }
     }
 }
 
@@ -87,7 +105,12 @@ pub struct Rect {
 impl Rect {
     /// The rectangle from `start` (inclusive) to `end` (exclusive).
     pub fn between(start: Point, end: Point) -> Self {
-        Self { x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y }
+        Self {
+            x: start.x,
+            y: start.y,
+            width: end.x - start.x,
+            height: end.y - start.y,
+        }
     }
 
     pub fn right(self) -> i32 {
