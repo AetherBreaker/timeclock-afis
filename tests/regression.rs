@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use common::feed::{self, Feed};
 use serde_json::Value;
-use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
+use timeclock_afis::extract::blocks::{Blocks, MAX_BLOCK_SIDE};
 use timeclock_afis::extract::{
     SkeletonKind, binarize, equalize, histogram, image, minutiae, orientation, segmentation,
     skeleton, skeleton_filters, smoothing, thinning,
@@ -452,7 +452,7 @@ fn synthetic_minutiae_match_java() {
         let java = Feed::open(synthetic_dir().join(format!("minutiae/{name}.zip")));
         let (width, height) = (image.width as usize, image.height as usize);
         let scaled = image::rescale(&image::decode(&image.pixels, width, height), image.dpi);
-        let blocks = Blocks::new(scaled.width, scaled.height, BLOCK_SIZE);
+        let blocks = Blocks::new(scaled.width, scaled.height, MAX_BLOCK_SIDE);
         let histograms = histogram::local(&blocks, &scaled);
         let mask = segmentation::block_mask(&blocks, &histograms);
         let equalized = equalize::equalize(

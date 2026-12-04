@@ -7,22 +7,23 @@ use crate::grid::Grid;
 use crate::numeric::round_half_up;
 
 /// Fraction of a block's pixels ignored at each end of its histogram when measuring contrast.
-const CLIPPED_CONTRAST: f64 = 0.08;
-const MIN_ABSOLUTE_CONTRAST: f64 = 17.0 / 255.0;
+const CONTRAST_CLIP_FRACTION: f64 = 0.08;
+const ABSOLUTE_CONTRAST_FLOOR: f64 = 17.0 / 255.0;
 /// Fraction of the typical high contrast a block needs.
-const MIN_RELATIVE_CONTRAST: f64 = 0.34;
+const RELATIVE_CONTRAST_FLOOR: f64 = 0.34;
 /// Pixels' worth of the highest-contrast blocks that set the typical contrast.
-const RELATIVE_CONTRAST_SAMPLE: i32 = 168_568;
-const RELATIVE_CONTRAST_PERCENTILE: f64 = 0.49;
-const BLOCK_ERRORS_VOTE_RADIUS: usize = 1;
-const BLOCK_ERRORS_VOTE_MAJORITY: f64 = 0.7;
-const BLOCK_ERRORS_VOTE_BORDER_DISTANCE: usize = 4;
-const MASK_VOTE_RADIUS: usize = 7;
-const MASK_VOTE_MAJORITY: f64 = 0.51;
-const MASK_VOTE_BORDER_DISTANCE: usize = 4;
+const TYPICAL_CONTRAST_PIXELS: i32 = 168_568;
+/// Fraction of those blocks, highest first, averaged into the typical contrast.
+const TYPICAL_CONTRAST_FRACTION: f64 = 0.49;
+const STRAY_VOTE_RADIUS: usize = 1;
+const STRAY_VOTE_MAJORITY: f64 = 0.7;
+const STRAY_VOTE_BORDER_DISTANCE: usize = 4;
+const OUTLINE_VOTE_RADIUS: usize = 7;
+const OUTLINE_VOTE_MAJORITY: f64 = 0.51;
+const OUTLINE_VOTE_BORDER_DISTANCE: usize = 4;
 
-/// Each block's grey-level spread once the darkest and lightest `CLIPPED_CONTRAST` of its pixels are set aside, as a
-/// fraction of the full range.
+/// Each block's grey-level spread once the darkest and lightest `CONTRAST_CLIP_FRACTION` of its pixels are set aside,
+/// as a fraction of the full range.
 pub fn contrast(histograms: &Histograms) -> Grid<f64> {
     let bins = histograms.bins;
     let mut contrast = Grid::new(histograms.width, histograms.height, 0.0);
@@ -30,7 +31,7 @@ pub fn contrast(histograms: &Histograms) -> Grid<f64> {
         for x in 0..histograms.width {
             let histogram = histograms.block(x, y);
             let volume: u32 = histogram.iter().sum();
-            let clip_limit = round_half_up(f64::from(volume) * CLIPPED_CONTRAST);
+            let clip_limit = round_half_up(f64::from(volume) * CONTRAST_CLIP_FRACTION);
             // The first bin, from each end, where the running count passes the clip limit; Java's defaults when none
             // does.
             let mut below = 0;
@@ -61,7 +62,7 @@ pub fn absolute_mask(contrast: &Grid<f64>) -> Grid<bool> {
         cells: contrast
             .cells
             .iter()
-            .map(|&block| block < MIN_ABSOLUTE_CONTRAST)
+            .map(|&block| block < ABSOLUTE_CONTRAST_FLOOR)
             .collect(),
     }
 }
@@ -77,9 +78,9 @@ pub fn relative_mask(contrast: &Grid<f64>, blocks: &Blocks) -> Grid<bool> {
             .blocks
             .x
             .wrapping_mul(blocks.primary.blocks.y);
-    let sample_count = (sorted.len() as i32).min(RELATIVE_CONTRAST_SAMPLE / pixels_per_block);
+    let sample_count = (sorted.len() as i32).min(TYPICAL_CONTRAST_PIXELS / pixels_per_block);
     let considered =
-        (round_half_up(f64::from(sample_count) * RELATIVE_CONTRAST_PERCENTILE) as i32).max(1);
+        (round_half_up(f64::from(sample_count) * TYPICAL_CONTRAST_FRACTION) as i32).max(1);
     // Java's `DoubleStream.average()`: Kahan-compensated sum (JDK 21's form, subtracting the compensation at the end)
     // over a count kept as a double.
     let (mut sum, mut compensation, mut count) = (0.0f64, 0.0f64, 0.0f64);
@@ -90,7 +91,7 @@ pub fn relative_mask(contrast: &Grid<f64>, blocks: &Blocks) -> Grid<bool> {
         compensation = (total - sum) - corrected;
         sum = total;
     }
-    let limit = (sum - compensation) / count * MIN_RELATIVE_CONTRAST;
+    let limit = (sum - compensation) / count * RELATIVE_CONTRAST_FLOOR;
     Grid {
         width: contrast.width,
         height: contrast.height,
@@ -119,30 +120,30 @@ pub fn combine(mut absolute: Grid<bool>, relative: &Grid<bool>) -> Grid<bool> {
 /// Vote passes that only ever set cells: one adding to the background, then, inverted so `true` marks fingerprint, two
 /// adding to the fingerprint and a wider one smoothing its outline.
 pub fn filter(mut mask: Grid<bool>) -> Grid<bool> {
-    let block_errors = |mask: &Grid<bool>| {
+    let strays = |mask: &Grid<bool>| {
         vote(
             mask,
             None,
-            BLOCK_ERRORS_VOTE_RADIUS,
-            BLOCK_ERRORS_VOTE_MAJORITY,
-            BLOCK_ERRORS_VOTE_BORDER_DISTANCE,
+            STRAY_VOTE_RADIUS,
+            STRAY_VOTE_MAJORITY,
+            STRAY_VOTE_BORDER_DISTANCE,
         )
     };
-    let errors = block_errors(&mask);
-    merge(&mut mask, &errors);
+    let found = strays(&mask);
+    merge(&mut mask, &found);
     for cell in &mut mask.cells {
         *cell = !*cell;
     }
     for _ in 0..2 {
-        let errors = block_errors(&mask);
-        merge(&mut mask, &errors);
+        let found = strays(&mask);
+        merge(&mut mask, &found);
     }
     let outline = vote(
         &mask,
         None,
-        MASK_VOTE_RADIUS,
-        MASK_VOTE_MAJORITY,
-        MASK_VOTE_BORDER_DISTANCE,
+        OUTLINE_VOTE_RADIUS,
+        OUTLINE_VOTE_MAJORITY,
+        OUTLINE_VOTE_BORDER_DISTANCE,
     );
     merge(&mut mask, &outline);
     mask

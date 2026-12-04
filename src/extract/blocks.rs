@@ -4,7 +4,7 @@
 use crate::geometry::Point;
 
 /// Largest block side, in pixels.
-pub const BLOCK_SIZE: i32 = 15;
+pub const MAX_BLOCK_SIDE: i32 = 15;
 
 /// Block boundaries per axis: block `(i, j)` spans `x[i]..x[i + 1]` by `y[j]..y[j + 1]`.
 #[derive(Clone, Debug, PartialEq, Eq)]

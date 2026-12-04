@@ -8,8 +8,8 @@ use crate::grid::Grid;
 
 /// Bounds on how far one level's share of the output range may stretch or shrink from the even share of a 256-level
 /// image.
-const MAX_EQUALIZATION_SCALING: f64 = 3.99;
-const MIN_EQUALIZATION_SCALING: f64 = 0.25;
+const WIDEST_SHARE_FACTOR: f64 = 3.99;
+const NARROWEST_SHARE_FACTOR: f64 = 0.25;
 
 /// Equalises `image` with `corners` (the smoothed, per-corner histograms). Pixels of blocks outside `mask` become -1.0.
 pub fn equalize(
@@ -21,8 +21,8 @@ pub fn equalize(
     let bins = corners.bins;
     let top_bin = bins - 1;
     // The even share is fixed at 2.0 / 256, whatever `bins` is.
-    let widest = 2.0 / 256.0 * MAX_EQUALIZATION_SCALING;
-    let narrowest = 2.0 / 256.0 * MIN_EQUALIZATION_SCALING;
+    let widest = 2.0 / 256.0 * WIDEST_SHARE_FACTOR;
+    let narrowest = 2.0 / 256.0 * NARROWEST_SHARE_FACTOR;
     // Per level, the output interval reachable when every level below it, and every level above it, takes a share
     // between the narrowest and the widest.
     let floor: Vec<f64> = (0..bins)
