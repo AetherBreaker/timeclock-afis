@@ -15,13 +15,22 @@ pub struct Grid<T> {
 impl<T: Clone> Grid<T> {
     /// A `width` × `height` grid with every cell set to `fill`.
     pub fn new(width: usize, height: usize, fill: T) -> Self {
-        Self { width, height, cells: vec![fill; width * height] }
+        Self {
+            width,
+            height,
+            cells: vec![fill; width * height],
+        }
     }
 }
 
 impl<T> Grid<T> {
     fn offset(&self, x: usize, y: usize) -> usize {
-        assert!(x < self.width && y < self.height, "({x}, {y}) outside a {}x{} grid", self.width, self.height);
+        assert!(
+            x < self.width && y < self.height,
+            "({x}, {y}) outside a {}x{} grid",
+            self.width,
+            self.height
+        );
         y * self.width + x
     }
 }

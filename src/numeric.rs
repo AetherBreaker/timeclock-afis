@@ -49,7 +49,10 @@ pub fn pow(x: f64, y: f64) -> f64 {
     if y == 0.0 {
         return 1.0;
     }
-    let (x, y) = (BigFloat::from_f64(x, PRECISION), BigFloat::from_f64(y, PRECISION));
+    let (x, y) = (
+        BigFloat::from_f64(x, PRECISION),
+        BigFloat::from_f64(y, PRECISION),
+    );
     CONSTS.with_borrow_mut(|consts| to_f64(&x.pow(&y, PRECISION, WORKING_ROUNDING, consts)))
 }
 
@@ -69,7 +72,11 @@ fn to_f64(value: &BigFloat) -> f64 {
     if value.is_nan() {
         return f64::NAN;
     }
-    let sign = if value.sign() == Some(Sign::Neg) { 1u64 << 63 } else { 0 };
+    let sign = if value.sign() == Some(Sign::Neg) {
+        1u64 << 63
+    } else {
+        0
+    };
     let infinity = f64::from_bits(sign | f64::INFINITY.to_bits());
     if value.is_inf() {
         return infinity;
@@ -93,7 +100,11 @@ fn to_f64(value: &BigFloat) -> f64 {
         return infinity;
     }
     // Bits kept: 53 for a normal result; fewer below 2^-1022, where every subnormal is a multiple of 2^-1074.
-    let kept = if exponent >= -1021 { 53 } else { 53 - (-1021 - exponent) };
+    let kept = if exponent >= -1021 {
+        53
+    } else {
+        53 - (-1021 - exponent)
+    };
     if kept < 0 {
         return f64::from_bits(sign); // below 2^-1075: rounds to zero
     }
@@ -124,7 +135,10 @@ pub const HALF_PI: f64 = PI / 2.0;
 
 /// Unit vector `(cos, sin)` of an angle.
 pub fn unit_vector(angle: f64) -> Vec2 {
-    Vec2 { x: cos(angle), y: sin(angle) }
+    Vec2 {
+        x: cos(angle),
+        y: sin(angle),
+    }
 }
 
 /// Angle of a vector in `[0, 2π)`.
@@ -135,7 +149,11 @@ pub fn vector_angle(vector: Vec2) -> f64 {
 
 /// Maps a direction in `[0, 2π)` to its doubled orientation angle, folding opposite directions together.
 pub fn to_orientation(angle: f64) -> f64 {
-    if angle < PI { 2.0 * angle } else { 2.0 * (angle - PI) }
+    if angle < PI {
+        2.0 * angle
+    } else {
+        2.0 * (angle - PI)
+    }
 }
 
 /// Inverse of [`to_orientation`]: the direction in `[0, π)`.
@@ -163,7 +181,11 @@ pub fn opposite_angle(angle: f64) -> f64 {
 /// `2π - angle`, with 0 mapping to 0.
 pub fn complementary_angle(angle: f64) -> f64 {
     let complement = PI2 - angle;
-    if complement < PI2 { complement } else { complement - PI2 }
+    if complement < PI2 {
+        complement
+    } else {
+        complement - PI2
+    }
 }
 
 /// Centre angle of bucket `bucket` when `[0, 2π)` is cut into `resolution` buckets.
@@ -211,7 +233,11 @@ pub mod f32_angle {
     /// `2π - angle`, with 0 mapping to 0.
     pub fn complementary(angle: f32) -> f32 {
         let complement = PI2 - angle;
-        if complement < PI2 { complement } else { complement - PI2 }
+        if complement < PI2 {
+            complement
+        } else {
+            complement - PI2
+        }
     }
 
     /// Whether the angle lies in `[0, 2π)`.
