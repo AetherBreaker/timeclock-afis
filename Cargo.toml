@@ -33,3 +33,7 @@
 [[test]]
   name              = "parity_feed"
   required-features = ["stages"]
+
+[[test]]
+  name              = "regression"
+  required-features = ["stages"]
