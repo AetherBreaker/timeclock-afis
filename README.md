@@ -5,8 +5,11 @@ SourceAFIS for Java 3.18.1 exactly: the same template bytes (apart from the vers
 
 ## Install
 
+Published to a private package index, not PyPI: `uv add` finds it only in a project that configures that index as a
+`[[tool.uv.index]]` named `SFTPyPI` (with a `[tool.uv.sources]` entry for `timeclock-afis` if the index is `explicit`).
+
 ```sh
-uv add timeclock-afis   # from SFTPyPI; Python >=3.14
+uv add timeclock-afis   # Python >=3.14
 ```
 
 ## Python API
