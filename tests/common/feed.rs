@@ -7,6 +7,7 @@ use std::path::Path;
 
 use ciborium::Value;
 use timeclock_afis::extract::blocks::{BlockGrid, Blocks};
+use timeclock_afis::extract::histogram::Histograms;
 use timeclock_afis::geometry::Point;
 use timeclock_afis::grid::Grid;
 use timeclock_afis::matcher::{Edge, Pair, Probe, ScoreDetail};
@@ -373,9 +374,40 @@ pub fn double_grid(value: &Value) -> Grid<f64> {
     }
 }
 
-/// Asserts two grids have the same size and bit-identical cells, naming the first differing cell rather than dumping
-/// both grids.
-pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str) {
+/// A `BooleanMatrix` key (`absolute-contrast-mask`, `filtered-mask`, ...).
+pub fn bool_grid(value: &Value) -> Grid<bool> {
+    Grid {
+        width: index(field(value, "width")),
+        height: index(field(value, "height")),
+        cells: array(field(value, "cells"))
+            .iter()
+            .map(|cell| cell.as_bool().expect("a bool"))
+            .collect(),
+    }
+}
+
+/// A `HistogramCube` key (`histogram`, `smoothed-histogram`).
+pub fn histograms(value: &Value) -> Histograms {
+    Histograms {
+        width: index(field(value, "width")),
+        height: index(field(value, "height")),
+        bins: index(field(value, "bins")),
+        counts: array(field(value, "counts"))
+            .iter()
+            .map(|count| u32::try_from(int(count)).unwrap())
+            .collect(),
+    }
+}
+
+// Comparisons report where and how many cells differ, never the cell values: those are production data.
+
+/// Checks both grids' sizes, then returns the indices of the cells where `differs` holds.
+fn differing_cells<T>(
+    actual: &Grid<T>,
+    expected: &Grid<T>,
+    context: &str,
+    differs: impl Fn(&T, &T) -> bool,
+) -> Vec<usize> {
     assert_eq!(
         (actual.width, actual.height),
         (expected.width, expected.height),
@@ -391,17 +423,71 @@ pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str)
         expected.width * expected.height,
         "{context}: expected cell count"
     );
-    let differing: Vec<usize> = (0..actual.cells.len())
-        .filter(|&i| actual.cells[i].to_bits() != expected.cells[i].to_bits())
-        .collect();
-    if let Some(&at) = differing.first() {
+    (0..actual.cells.len())
+        .filter(|&i| differs(&actual.cells[i], &expected.cells[i]))
+        .collect()
+}
+
+/// Asserts two grids have the same size and bit-identical cells.
+pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str) {
+    let differing = differing_cells(actual, expected, context, |a, e| a.to_bits() != e.to_bits());
+    if let Some(&first) = differing.first() {
+        // Distance in representable doubles: the bits mapped to integers that order as the doubles do.
+        let ordered = |value: f64| {
+            let bits = value.to_bits() as i64;
+            i128::from(if bits < 0 { i64::MIN - bits } else { bits })
+        };
+        let ulps =
+            |i: usize| (ordered(actual.cells[i]) - ordered(expected.cells[i])).unsigned_abs();
         panic!(
-            "{context}: {} cells differ, first at ({}, {}): {:e} vs Java {:e}",
+            "{context}: {} cells differ, first at ({}, {}) by {} ulps, at most {} ulps",
             differing.len(),
-            at % actual.width,
-            at / actual.width,
-            actual.cells[at],
-            expected.cells[at]
+            first % actual.width,
+            first / actual.width,
+            ulps(first),
+            differing.iter().map(|&i| ulps(i)).max().unwrap()
+        );
+    }
+}
+
+/// Asserts two grids have the same size and equal cells.
+pub fn assert_grid_eq<T: PartialEq>(actual: &Grid<T>, expected: &Grid<T>, context: &str) {
+    let differing = differing_cells(actual, expected, context, |a, e| a != e);
+    if let Some(&first) = differing.first() {
+        panic!(
+            "{context}: {} cells differ, first at ({}, {})",
+            differing.len(),
+            first % actual.width,
+            first / actual.width
+        );
+    }
+}
+
+/// Asserts two histogram sets have the same block counts, bins and counts.
+pub fn assert_histograms(actual: &Histograms, expected: &Histograms, context: &str) {
+    assert_eq!(
+        (actual.width, actual.height, actual.bins),
+        (expected.width, expected.height, expected.bins),
+        "{context}: size"
+    );
+    let cells = actual.width * actual.height * actual.bins;
+    assert_eq!(actual.counts.len(), cells, "{context}: count length");
+    assert_eq!(
+        expected.counts.len(),
+        cells,
+        "{context}: expected count length"
+    );
+    let differing: Vec<usize> = (0..cells)
+        .filter(|&i| actual.counts[i] != expected.counts[i])
+        .collect();
+    if let Some(&first) = differing.first() {
+        let block = first / actual.bins;
+        panic!(
+            "{context}: {} counts differ, first in block ({}, {}) bin {}",
+            differing.len(),
+            block % actual.width,
+            block / actual.width,
+            first % actual.bins
         );
     }
 }
