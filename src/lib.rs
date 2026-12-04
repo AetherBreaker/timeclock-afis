@@ -43,8 +43,8 @@ use template::Searchable;
 pub enum Error {
     /// Template bytes that are not a valid SourceAFIS template.
     Template(String),
-    /// Pixels that do not form an image Java extracts from: an empty side, a pixel count other than width × height, or
-    /// a size whose arrays Java cannot allocate or index, before or after rescaling.
+    /// Pixels that do not form an image Java extracts from: an empty side, a pixel count other than width × height, a
+    /// side that rescales to 0, or a size whose arrays Java cannot allocate or index, before or after rescaling.
     ImageSize(String),
     /// A dpi outside Java's accepted 20 to 20,000.
     Dpi(f64),
@@ -75,17 +75,17 @@ impl Template {
     ///
     /// Fails, before any work, where Java throws: a dpi outside 20..=20000 (NaN included, which Java's range check
     /// passes but its rescaling turns into an empty image), an empty side or a pixel count other than
-    /// `width * height`, a side beyond Java's `int`, and a size, before or after rescaling, whose arrays Java cannot
-    /// allocate or index (see `extract::image::scaled_size`).
+    /// `width * height`, a side beyond Java's `int`, a side that rescales to 0, and a size, before or after rescaling,
+    /// whose arrays Java cannot allocate or index (see `extract::image::scaled_size`).
     pub fn from_image(pixels: &[u8], width: u32, height: u32, dpi: f64) -> Result<Self, Error> {
         if !(20.0..=20_000.0).contains(&dpi) {
             return Err(Error::Dpi(dpi));
         }
         let (width, height) = (width as usize, height as usize);
         let int = |side: usize| i32::try_from(side).is_ok_and(|side| side > 0);
-        // Java compares the length with a wrapped `int` product, which a shorter array can match; its decoding then
-        // writes past that array, so a true product is the same failure, caught here. Lengths past HotSpot's array
-        // limit, which no Java caller can hold, are `scaled_size`'s.
+        // Java checks the length against a wrapped `int` product, which a shorter array can match; decoding then reads
+        // past that array and throws, so checking the true product rejects the same inputs. Lengths past HotSpot's
+        // array limit, which no Java caller can hold, are `scaled_size`'s.
         if !int(width) || !int(height) || width.checked_mul(height) != Some(pixels.len()) {
             return Err(Error::ImageSize(format!(
                 "{} pixels for {width}x{height}",
@@ -145,7 +145,7 @@ const _: fn() = || {
 mod tests {
     use super::*;
 
-    /// Review Focus 2: what Java rejects is an `Err`, never a panic; the extremes it accepts extract.
+    /// Odd sizes and dpi extremes: what Java rejects is an `Err`, never a panic; the extremes it accepts extract.
     #[test]
     fn from_image_rejects_bad_dpi_and_size() {
         let pixels = vec![128; 64];
@@ -195,8 +195,9 @@ mod tests {
         }
     }
 
-    /// Rescaled sizes past Java's `int` limits are rejected before any work; both sides of each limit are checked on the
-    /// size alone, without extracting.
+    /// Sizes Java cannot extract from are rejected before any work: an input or rescaled array past HotSpot's limit, or
+    /// a side where a block-map bound before the last wraps `int`. Both sides of each limit are checked on the size
+    /// alone, without extracting; then the widest accepted strip is extracted.
     #[test]
     fn from_image_rejects_sizes_java_cannot_extract() {
         use extract::image::scaled_size;
@@ -241,7 +242,7 @@ mod tests {
         assert!(strip.searchable.features.minutiae.is_empty());
     }
 
-    /// Review Focus 1: blank scans give templates with no minutiae, which match nothing.
+    /// Blank scans give templates with no minutiae, which match nothing.
     #[test]
     fn blank_images_extract_no_minutiae() {
         for fill in [0, 255] {

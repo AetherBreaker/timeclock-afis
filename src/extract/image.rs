@@ -47,8 +47,8 @@ pub fn scaled_size(width: usize, height: usize, dpi: f64) -> Option<(usize, usiz
 }
 
 /// The longest array HotSpot allocates: two below `int`'s maximum. Longer ones throw "Requested array size exceeds VM
-/// limit" whatever the heap, as does any length whose `int` product wrapped (negative, or too short for what is
-/// written into it).
+/// limit" whatever the heap. A length whose `int` product wrapped throws too: NegativeArraySizeException when
+/// negative, ArrayIndexOutOfBoundsException when too short for its indices.
 pub const MAX_ARRAY: usize = i32::MAX as usize - 2;
 
 /// Resamples an image scanned at `dpi` to 500 dpi. Each output pixel covers a rectangle of input pixels; its value is

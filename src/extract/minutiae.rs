@@ -8,8 +8,8 @@ use crate::grid::Grid;
 use crate::numeric::{unit_vector, vector_angle};
 use crate::template::{Features, Kind, Minutia};
 
-/// A ridge's direction runs between its points at these indices from the minutia, both pulled back from the far end
-/// on a shorter ridge; the minutia's own point is skipped.
+/// A ridge's direction runs between its points at these indices from the minutia (index 0). On a shorter ridge both
+/// are pulled back from the far end by the same amount, the first no further than index 0.
 const DIRECTION_FIRST: usize = 1;
 const DIRECTION_LAST: usize = 21;
 /// How far behind a minutia, against its direction, the inner mask must still be set.
