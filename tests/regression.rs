@@ -86,7 +86,7 @@ fn java_heap_matches_priority_queue() {
 }
 
 /// Offset-drawing calls where Java's intrinsic is one ulp off: (function, last argument, correctly rounded result),
-/// checked with mpmath at 400 bits. None of them changes a rounded offset (Task 9's whole-table test).
+/// checked with mpmath at 400 bits. None of them changes a rounded offset (`sampling_plan_matches_java`).
 const JAVA_NOT_CORRECTLY_ROUNDED: [(&str, &str, &str); 11] = [
     ("cos", "3fe6d6164c83783c", "3fe8310e6a8397bc"),
     ("cos", "3fd711d7e69ba655", "3fedf186d719dc67"),
@@ -386,14 +386,13 @@ fn synthetic_templates_match_java() {
             (Some(class), Err(error)) => {
                 let dpi_rejected = !(20.0..=20_000.0).contains(&image.dpi);
                 let expected = match class.as_str() {
-                    // Java's dpi and image validation both throw this.
+                    // Java's dpi check throws this.
                     "java.lang.IllegalArgumentException" if dpi_rejected => {
                         matches!(error, Error::Dpi(_))
                     }
                     // A rescaled side of 0 divides by zero in the block map; an earlier block bound wrapped reads
                     // before the image's first pixel.
-                    "java.lang.IllegalArgumentException"
-                    | "java.lang.ArithmeticException"
+                    "java.lang.ArithmeticException"
                     | "java.lang.ArrayIndexOutOfBoundsException" => {
                         matches!(error, Error::ImageSize(_))
                     }

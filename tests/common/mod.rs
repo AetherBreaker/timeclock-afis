@@ -1,7 +1,7 @@
 //! Shared parity-test plumbing: where the recorded data lives, the exported scans, and the feed reader.
 //!
 //! The data folder is `$TIMECLOCK_AFIS_DATA`, else `<repo>/parity-data`; its scans are read from
-//! `$TIMECLOCK_AFIS_SCANS` when set (Task 18's batches share one export), else `<data>/scans`.
+//! `$TIMECLOCK_AFIS_SCANS` when set (`full_check.py`'s batches share one export), else `<data>/scans`.
 
 // Each test binary compiles this module and uses its own subset.
 #![allow(dead_code)]
