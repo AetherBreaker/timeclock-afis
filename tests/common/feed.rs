@@ -7,6 +7,7 @@ use std::path::Path;
 
 use ciborium::Value;
 use timeclock_afis::geometry::Point;
+use timeclock_afis::matcher::{Edge, Pair, Probe, ScoreDetail};
 use timeclock_afis::template::edges::{EdgeShape, NeighborEdge};
 use timeclock_afis::template::{Features, Kind, Minutia};
 
@@ -196,4 +197,165 @@ pub fn edge_table_bits(edges: &[Vec<NeighborEdge>]) -> Vec<Vec<(i32, u32, u32, u
                 .collect()
         })
         .collect()
+}
+
+// Matcher keys.
+
+fn index(value: &Value) -> usize {
+    usize::try_from(int(value)).unwrap()
+}
+
+/// A double the feed wrote from Java `double` (CBOR float64).
+fn double(value: &Value) -> f64 {
+    value.as_float().expect("a float")
+}
+
+/// An edge-hash entry: the key, then its edges as `(length, reference angle bits, neighbour angle bits, reference,
+/// neighbour)`.
+pub type HashEntryBits = (i32, Vec<(i32, u32, u32, usize, usize)>);
+
+/// The `edge-hash` key, keys ascending as Java logs them.
+pub fn edge_hash_bits(value: &Value) -> Vec<HashEntryBits> {
+    array(value)
+        .iter()
+        .map(|entry| {
+            let edges = array(field(entry, "edges"))
+                .iter()
+                .map(|edge| {
+                    (
+                        int(field(edge, "length")),
+                        float(field(edge, "referenceAngle")).to_bits(),
+                        float(field(edge, "neighborAngle")).to_bits(),
+                        index(field(edge, "reference")),
+                        index(field(edge, "neighbor")),
+                    )
+                })
+                .collect();
+            (int(field(entry, "key")), edges)
+        })
+        .collect()
+}
+
+/// A probe's edge hash in the form of [`edge_hash_bits`].
+pub fn probe_hash_bits(probe: &Probe) -> Vec<HashEntryBits> {
+    let mut entries: Vec<HashEntryBits> = probe
+        .hash
+        .iter()
+        .map(|(&key, edges)| {
+            let edges = edges
+                .iter()
+                .map(|edge| {
+                    (
+                        edge.shape.length,
+                        edge.shape.reference_angle.to_bits(),
+                        edge.shape.neighbor_angle.to_bits(),
+                        usize::from(edge.reference),
+                        usize::from(edge.neighbor),
+                    )
+                })
+                .collect();
+            (key, edges)
+        })
+        .collect();
+    entries.sort_by_key(|(key, _)| *key);
+    entries
+}
+
+fn pair(value: &Value) -> Pair {
+    Pair {
+        probe: index(field(value, "probe")),
+        candidate: index(field(value, "candidate")),
+    }
+}
+
+/// The `roots` key.
+pub fn roots(value: &Value) -> Vec<Pair> {
+    array(value).iter().map(pair).collect()
+}
+
+/// A `pairing` or `best-pairing` key as `(root, tree, support)`.
+pub fn pairing(value: &Value) -> (Pair, Vec<Edge>, Vec<Edge>) {
+    let edges = |name| -> Vec<Edge> {
+        array(field(value, name))
+            .iter()
+            .map(|edge| Edge {
+                probe_from: index(field(edge, "probeFrom")),
+                probe_to: index(field(edge, "probeTo")),
+                candidate_from: index(field(edge, "candidateFrom")),
+                candidate_to: index(field(edge, "candidateTo")),
+            })
+            .collect()
+    };
+    (pair(field(value, "root")), edges("tree"), edges("support"))
+}
+
+/// A `score` or `best-score` key.
+pub fn score(value: &Value) -> ScoreDetail {
+    ScoreDetail {
+        minutia_count: int(field(value, "minutiaCount")),
+        minutia_score: double(field(value, "minutiaScore")),
+        minutia_fraction_in_probe: double(field(value, "minutiaFractionInProbe")),
+        minutia_fraction_in_candidate: double(field(value, "minutiaFractionInCandidate")),
+        minutia_fraction: double(field(value, "minutiaFraction")),
+        minutia_fraction_score: double(field(value, "minutiaFractionScore")),
+        supporting_edge_sum: int(field(value, "supportingEdgeSum")),
+        edge_count: int(field(value, "edgeCount")),
+        edge_score: double(field(value, "edgeScore")),
+        supported_minutia_count: int(field(value, "supportedMinutiaCount")),
+        supported_minutia_score: double(field(value, "supportedMinutiaScore")),
+        minutia_type_hits: int(field(value, "minutiaTypeHits")),
+        minutia_type_score: double(field(value, "minutiaTypeScore")),
+        distance_error_sum: int(field(value, "distanceErrorSum")),
+        distance_accuracy_sum: int(field(value, "distanceAccuracySum")),
+        distance_accuracy_score: double(field(value, "distanceAccuracyScore")),
+        angle_error_sum: float(field(value, "angleErrorSum")),
+        angle_accuracy_sum: float(field(value, "angleAccuracySum")),
+        angle_accuracy_score: double(field(value, "angleAccuracyScore")),
+        total_score: double(field(value, "totalScore")),
+        shaped_score: double(field(value, "shapedScore")),
+    }
+}
+
+/// Every score field as `(name, bits)`, so a mismatch names the field and compares floats bit for bit.
+pub fn score_bits(score: &ScoreDetail) -> Vec<(&'static str, u64)> {
+    let int = |value: i32| u64::from(value as u32);
+    let float = |value: f32| u64::from(value.to_bits());
+    vec![
+        ("minutiaCount", int(score.minutia_count)),
+        ("minutiaScore", score.minutia_score.to_bits()),
+        (
+            "minutiaFractionInProbe",
+            score.minutia_fraction_in_probe.to_bits(),
+        ),
+        (
+            "minutiaFractionInCandidate",
+            score.minutia_fraction_in_candidate.to_bits(),
+        ),
+        ("minutiaFraction", score.minutia_fraction.to_bits()),
+        (
+            "minutiaFractionScore",
+            score.minutia_fraction_score.to_bits(),
+        ),
+        ("supportingEdgeSum", int(score.supporting_edge_sum)),
+        ("edgeCount", int(score.edge_count)),
+        ("edgeScore", score.edge_score.to_bits()),
+        ("supportedMinutiaCount", int(score.supported_minutia_count)),
+        (
+            "supportedMinutiaScore",
+            score.supported_minutia_score.to_bits(),
+        ),
+        ("minutiaTypeHits", int(score.minutia_type_hits)),
+        ("minutiaTypeScore", score.minutia_type_score.to_bits()),
+        ("distanceErrorSum", int(score.distance_error_sum)),
+        ("distanceAccuracySum", int(score.distance_accuracy_sum)),
+        (
+            "distanceAccuracyScore",
+            score.distance_accuracy_score.to_bits(),
+        ),
+        ("angleErrorSum", float(score.angle_error_sum)),
+        ("angleAccuracySum", float(score.angle_accuracy_sum)),
+        ("angleAccuracyScore", score.angle_accuracy_score.to_bits()),
+        ("totalScore", score.total_score.to_bits()),
+        ("shapedScore", score.shaped_score.to_bits()),
+    ]
 }

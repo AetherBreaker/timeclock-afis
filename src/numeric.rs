@@ -231,7 +231,7 @@ pub mod f32_angle {
     }
 
     /// `2π - angle`, with 0 mapping to 0.
-    pub fn complementary(angle: f32) -> f32 {
+    pub const fn complementary(angle: f32) -> f32 {
         let complement = PI2 - angle;
         if complement < PI2 {
             complement

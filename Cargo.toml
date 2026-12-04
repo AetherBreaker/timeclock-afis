@@ -41,3 +41,7 @@
 [[test]]
   name              = "parity_template"
   required-features = ["stages"]
+
+[[test]]
+  name              = "parity_matcher"
+  required-features = ["stages"]
