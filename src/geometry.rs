@@ -24,6 +24,13 @@ impl Point {
         }
     }
 
+    /// `x² + y²` in 32 bits, wrapping as Java's `int` does.
+    pub fn length_sq(self) -> i32 {
+        self.x
+            .wrapping_mul(self.x)
+            .wrapping_add(self.y.wrapping_mul(self.y))
+    }
+
     /// The pixels from `self` to `to`, both included, as Java's `IntPoint.lineTo`: one per step along the longer axis,
     /// the other axis at `i * (short / long)` rounded half up and negated when stepping backwards. Rounding is
     /// relative to the start, so a line and its reverse can differ where a step lands on a half.
@@ -136,34 +143,5 @@ impl AddAssign for Vec2 {
     fn add_assign(&mut self, other: Self) {
         self.x += other.x;
         self.y += other.y;
-    }
-}
-
-/// An axis-aligned integer rectangle:`x..x + width` by `y..y + height`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
-impl Rect {
-    /// The rectangle from `start` (inclusive) to `end` (exclusive).
-    pub fn between(start: Point, end: Point) -> Self {
-        Self {
-            x: start.x,
-            y: start.y,
-            width: end.x - start.x,
-            height: end.y - start.y,
-        }
-    }
-
-    pub fn right(self) -> i32 {
-        self.x + self.width
-    }
-
-    pub fn bottom(self) -> i32 {
-        self.y + self.height
     }
 }

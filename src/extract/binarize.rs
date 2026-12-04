@@ -1,22 +1,15 @@
 //! Binarisation: ridges are the pixels the along-ridge smoothing leaves brighter than the across-ridge smoothing,
 //! within the mask; then vote-filter cleanup, and the inverted image the valley skeleton is traced from.
 
-use crate::extract::blocks::Blocks;
-use crate::extract::segmentation::{self, vote};
+use crate::extract::segmentation::vote;
 use crate::grid::Grid;
 
 const VOTE_RADIUS: usize = 2;
 const VOTE_MAJORITY: f64 = 0.61;
 const VOTE_BORDER_DISTANCE: usize = 17;
 
-/// Ridge pixels (`true`) of the masked blocks: `parallel` above `orthogonal`; unmasked blocks stay unset.
-pub fn binarize(
-    parallel: &Grid<f64>,
-    orthogonal: &Grid<f64>,
-    mask: &Grid<bool>,
-    blocks: &Blocks,
-) -> Grid<bool> {
-    let pixels = segmentation::pixel_mask(mask, blocks);
+/// Ridge pixels (`true`) within the pixel mask: `parallel` above `orthogonal`; pixels outside it stay unset.
+pub fn binarize(parallel: &Grid<f64>, orthogonal: &Grid<f64>, pixels: &Grid<bool>) -> Grid<bool> {
     assert_eq!(
         (
             parallel.width,

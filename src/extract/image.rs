@@ -20,14 +20,21 @@ pub fn decode(pixels: &[u8], width: usize, height: usize) -> Grid<f64> {
     }
 }
 
+/// A side of `pixels` scanned at `dpi`, rescaled to 500 dpi as Java's `(int)Math.round(..)` does: the long narrows to
+/// int with wrap-around. `None` where that is not positive: Java then fails inside its pipeline (a zero side divides
+/// by zero, a negative one is a negative array size).
+pub fn scaled_size(pixels: usize, dpi: f64) -> Option<usize> {
+    let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
+    usize::try_from(scaled).ok().filter(|&size| size > 0)
+}
+
 /// Resamples an image scanned at `dpi` to 500 dpi. Each output pixel covers a rectangle of input pixels; its value is
 /// their overlap-weighted sum times the area ratio. A size that rounds to the input's returns the input unchanged.
+/// Panics on a side [`scaled_size`] rejects.
 pub fn rescale(image: &Grid<f64>, dpi: f64) -> Grid<f64> {
-    // Java's `(int)Math.round(..)`: the long narrows to int with wrap-around.
     let size = |pixels: usize| {
-        let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
-        usize::try_from(scaled)
-            .unwrap_or_else(|_| panic!("{pixels} pixels at {dpi} dpi rescale to {scaled}"))
+        scaled_size(pixels, dpi)
+            .unwrap_or_else(|| panic!("{pixels} pixels at {dpi} dpi rescale to nothing"))
     };
     let (width, height) = (size(image.width), size(image.height));
     if width == image.width && height == image.height {

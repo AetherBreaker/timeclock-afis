@@ -31,8 +31,8 @@ pub fn remove_dots(skeleton: &mut Skeleton) {
 /// Replaces each pore, two short arms between two three-way branchings, with a straight ridge between them, then
 /// removes knots.
 pub fn remove_pores(skeleton: &mut Skeleton) {
-    for minutia in 0..skeleton.minutiae.len() {
-        let listed = &skeleton.minutiae[minutia].ridges;
+    for minutia in 0..skeleton.minutiae().len() {
+        let listed = skeleton.minutiae()[minutia].ridges();
         if listed.len() != 3 {
             continue;
         }
@@ -52,15 +52,15 @@ pub fn remove_pores(skeleton: &mut Skeleton) {
         let Some((arm1, arm2, end)) = pore else {
             continue;
         };
-        if skeleton.minutiae[end].ridges.len() == 3
+        if skeleton.minutiae()[end].ridges().len() == 3
             && skeleton.ridge(arm1.ridge).points.len() <= MAX_PORE_ARM
             && skeleton.ridge(arm2.ridge).points.len() <= MAX_PORE_ARM
         {
             skeleton.detach(arm1.ridge);
             skeleton.detach(arm2.ridge);
-            let line = skeleton.minutiae[minutia]
+            let line = skeleton.minutiae()[minutia]
                 .position
-                .line_to(skeleton.minutiae[end].position);
+                .line_to(skeleton.minutiae()[end].position);
             skeleton.add_ridge(line, minutia, end);
         }
     }
@@ -81,12 +81,12 @@ struct Gap {
 /// would cross the skeleton or an ending already joined; then removes knots.
 pub fn remove_gaps(skeleton: &mut Skeleton) {
     let joinable = |minutia: usize| {
-        let listed = &skeleton.minutiae[minutia].ridges;
+        let listed = skeleton.minutiae()[minutia].ridges();
         listed.len() == 1 && skeleton.ridge(listed[0].ridge).points.len() >= SHORTEST_JOINED_ENDING
     };
     // The direction an ending's ridge leaves it, towards the point GAP_ANGLE_OFFSET along it, or its far end if shorter.
     let direction = |minutia: usize| {
-        let ending = skeleton.minutiae[minutia].ridges[0];
+        let ending = skeleton.minutiae()[minutia].ridges()[0];
         let points = &skeleton.ridge(ending.ridge).points;
         let sample = if GAP_ANGLE_OFFSET < points.len() {
             points[if ending.reversed {
@@ -95,9 +95,9 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
                 GAP_ANGLE_OFFSET
             }]
         } else {
-            skeleton.minutiae[skeleton.far_end(ending)].position
+            skeleton.minutiae()[skeleton.far_end(ending)].position
         };
-        vector_angle((sample - skeleton.minutiae[minutia].position).to_vec2())
+        vector_angle((sample - skeleton.minutiae()[minutia].position).to_vec2())
     };
     // Shortest first, then by the ends' positions. Gaps between ends at equal positions still tie; `JavaHeap` pops
     // those in Java's order.
@@ -107,22 +107,22 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
             .then(a.position1.cmp(&b.position1))
             .then(a.position2.cmp(&b.position2))
     });
-    for end1 in 0..skeleton.minutiae.len() {
+    for end1 in 0..skeleton.minutiae().len() {
         if !joinable(end1) {
             continue;
         }
         // The other end of `end1`'s ridge, already joined to it.
-        let joined_to = skeleton.far_end(skeleton.minutiae[end1].ridges[0]);
-        for end2 in 0..skeleton.minutiae.len() {
+        let joined_to = skeleton.far_end(skeleton.minutiae()[end1].ridges()[0]);
+        for end2 in 0..skeleton.minutiae().len() {
             if end2 == end1 || end2 == joined_to || !joinable(end2) {
                 continue;
             }
             let (position1, position2) = (
-                skeleton.minutiae[end1].position,
-                skeleton.minutiae[end2].position,
+                skeleton.minutiae()[end1].position,
+                skeleton.minutiae()[end2].position,
             );
             let offset = position2 - position1;
-            let distance = offset.x * offset.x + offset.y * offset.y;
+            let distance = offset.length_sq();
             // Very short gaps always qualify; longer ones only if both endings point along the gap, away from it.
             let qualifies = distance <= MAX_RUPTURE_SIZE * MAX_RUPTURE_SIZE
                 || distance <= MAX_GAP_SIZE * MAX_GAP_SIZE && {
@@ -144,9 +144,13 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
 
     // Every pixel the skeleton covers: its minutiae and every ridge's points.
     let mut shadow = Grid::new(skeleton.width, skeleton.height, false);
-    for minutia in &skeleton.minutiae {
+    for minutia in skeleton.minutiae() {
         shadow[minutia.position] = true;
-        for directed in minutia.ridges.iter().filter(|directed| !directed.reversed) {
+        for directed in minutia
+            .ridges()
+            .iter()
+            .filter(|directed| !directed.reversed)
+        {
             for &point in &skeleton.ridge(directed.ridge).points {
                 shadow[point] = true;
             }
@@ -154,8 +158,8 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
     }
     while let Some(gap) = queue.pop() {
         // Either ending may have been joined by an earlier gap.
-        if skeleton.minutiae[gap.end1].ridges.len() != 1
-            || skeleton.minutiae[gap.end2].ridges.len() != 1
+        if skeleton.minutiae()[gap.end1].ridges().len() != 1
+            || skeleton.minutiae()[gap.end2].ridges().len() != 1
         {
             continue;
         }
@@ -175,13 +179,13 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
 
 /// Removes tails, short ridges from an ending to a branching of three or more, then dots and knots.
 pub fn remove_tails(skeleton: &mut Skeleton) {
-    for minutia in 0..skeleton.minutiae.len() {
-        let listed = &skeleton.minutiae[minutia].ridges;
+    for minutia in 0..skeleton.minutiae().len() {
+        let listed = skeleton.minutiae()[minutia].ridges();
         if listed.len() != 1 {
             continue;
         }
         let ridge = listed[0];
-        if skeleton.minutiae[skeleton.far_end(ridge)].ridges.len() >= 3
+        if skeleton.minutiae()[skeleton.far_end(ridge)].ridges().len() >= 3
             && skeleton.ridge(ridge.ridge).points.len() < MIN_TAIL_LENGTH
         {
             skeleton.detach(ridge.ridge);
@@ -193,13 +197,13 @@ pub fn remove_tails(skeleton: &mut Skeleton) {
 
 /// Removes fragments, short ridges joining two endings, then dots.
 pub fn remove_fragments(skeleton: &mut Skeleton) {
-    for minutia in 0..skeleton.minutiae.len() {
-        let listed = &skeleton.minutiae[minutia].ridges;
+    for minutia in 0..skeleton.minutiae().len() {
+        let listed = skeleton.minutiae()[minutia].ridges();
         if listed.len() != 1 {
             continue;
         }
         let ridge = listed[0];
-        if skeleton.minutiae[skeleton.far_end(ridge)].ridges.len() == 1
+        if skeleton.minutiae()[skeleton.far_end(ridge)].ridges().len() == 1
             && skeleton.ridge(ridge.ridge).points.len() < MIN_FRAGMENT_LENGTH
         {
             skeleton.detach(ridge.ridge);
@@ -213,8 +217,8 @@ pub fn remove_fragments(skeleton: &mut Skeleton) {
 /// The longer ridge absorbs the shorter and keeps its own direction; on a tie, the first listed does. That choice fixes
 /// the joined ridge's direction and which minutia lists it forward, so it shows in the order later stages see.
 fn remove_knots(skeleton: &mut Skeleton) {
-    for minutia in 0..skeleton.minutiae.len() {
-        let listed = &skeleton.minutiae[minutia].ridges;
+    for minutia in 0..skeleton.minutiae().len() {
+        let listed = skeleton.minutiae()[minutia].ridges();
         // One ridge listed twice is a loop's two directions, not a knot.
         if listed.len() != 2 || listed[0].ridge == listed[1].ridge {
             continue;

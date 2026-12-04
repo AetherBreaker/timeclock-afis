@@ -10,12 +10,13 @@ use common::feed::{self, Feed, KeyRidge, SkeletonKey};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
 use timeclock_afis::extract::skeleton::Skeleton;
 use timeclock_afis::extract::{
-    SkeletonKind, binarize, equalize, histogram, image, orientation, segmentation, skeleton,
-    skeleton_filters, smoothing, thinning,
+    SkeletonKind, binarize, equalize, histogram, image, minutiae, orientation, segmentation,
+    skeleton, skeleton_filters, smoothing, thinning,
 };
 use timeclock_afis::geometry::Point;
 use timeclock_afis::grid::Grid;
 use timeclock_afis::numeric;
+use timeclock_afis::template::{Features, Kind, Minutia};
 
 /// The dpi the recorder gives every production scan.
 const SCAN_DPI: f64 = 512.0;
@@ -501,7 +502,8 @@ fn smoothing_blank() {
     }
 }
 
-/// Java binarises the parallel pass against the orthogonal one, within the block mask.
+/// Java binarises the parallel pass against the orthogonal one, within the block mask; the pipeline passes it spread
+/// per pixel, as Java logs it under `pixel-mask`.
 #[test]
 fn binarize() {
     let Some(data) = common::data_dir() else {
@@ -509,12 +511,11 @@ fn binarize() {
     };
     let mut checked = 0;
     for (id, feed) in dev_feeds(&data) {
-        let blocks = feed::blocks(&feed.value("blocks"));
         let parallel = feed::double_grid(&feed.value("parallel-smoothing"));
         let orthogonal = feed::double_grid(&feed.value("orthogonal-smoothing"));
-        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        let pixels = feed::bool_grid(&feed.value("pixel-mask"));
         feed::assert_grid_eq(
-            &binarize::binarize(&parallel, &orthogonal, &mask, &blocks),
+            &binarize::binarize(&parallel, &orthogonal, &pixels),
             &feed::bool_grid(&feed.value("binarized-image")),
             &id,
         );
@@ -618,7 +619,7 @@ fn binarize_blank() {
             let mask = Grid::new(bw, bh, masked);
             let pixels = segmentation::pixel_mask(&mask, &blocks);
             assert_eq!(pixels, Grid::new(width, height, masked), "{context}");
-            let mut binary = binarize::binarize(&smoothed, &smoothed, &mask, &blocks);
+            let mut binary = binarize::binarize(&smoothed, &smoothed, &pixels);
             assert_eq!(binary, Grid::new(width, height, false), "{context}");
             binarize::cleanup(&mut binary, &pixels);
             assert_eq!(binary, Grid::new(width, height, false), "{context}");
@@ -758,9 +759,9 @@ fn trace_synthetic() {
     assert_eq!(SkeletonKey::from(&traced), expected);
     // Each ridge is listed at its start and, reversed, at its end, in tracing order.
     let lists: Vec<Vec<(usize, bool)>> = traced
-        .minutiae
+        .minutiae()
         .iter()
-        .map(|m| m.ridges.iter().map(|d| (d.ridge, d.reversed)).collect())
+        .map(|m| m.ridges().iter().map(|d| (d.ridge, d.reversed)).collect())
         .collect();
     assert_eq!(
         lists,
@@ -807,9 +808,9 @@ fn trace_loop() {
     };
     assert_eq!(SkeletonKey::from(&traced), expected);
     let lists: Vec<Vec<(usize, bool)>> = traced
-        .minutiae
+        .minutiae()
         .iter()
-        .map(|m| m.ridges.iter().map(|d| (d.ridge, d.reversed)).collect())
+        .map(|m| m.ridges().iter().map(|d| (d.ridge, d.reversed)).collect())
         .collect();
     assert_eq!(
         lists,
@@ -1036,4 +1037,132 @@ fn knot_joins_into_longer_ridge() {
             "far end x {far}"
         );
     }
+}
+
+/// A filtered skeleton rebuilt from its key: minutiae, then ridges, in key order. That loses each minutia's ridge
+/// order, which `collect` never reads: it reads only minutiae listing a single ridge, whose ridge and direction the key
+/// keeps.
+fn skeleton_from_key(key: &SkeletonKey, kind: SkeletonKind) -> Skeleton {
+    let mut skeleton = Skeleton::new(kind, key.width, key.height);
+    for &position in &key.minutiae {
+        skeleton.add_minutia(position);
+    }
+    for ridge in &key.ridges {
+        skeleton.add_ridge(ridge.points.clone(), ridge.start, ridge.end);
+    }
+    skeleton
+}
+
+/// Both `{p}removed-fragments` skeletons → `skeleton-minutiae`.
+#[test]
+fn collect() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let skeleton = |prefix: &str, kind| {
+            let key = feed.value(&format!("{prefix}removed-fragments"));
+            skeleton_from_key(&feed::skeleton_key(&key), kind)
+        };
+        let ridges = skeleton("ridges-", SkeletonKind::Ridges);
+        let valleys = skeleton("valleys-", SkeletonKind::Valleys);
+        feed::assert_features_eq(
+            &minutiae::collect(&ridges, &valleys),
+            &feed::features(&feed.value("skeleton-minutiae")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' minutiae collected");
+}
+
+/// `skeleton-minutiae` and `inner-mask` → `inner-minutiae`.
+#[test]
+fn inner() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let mut features = feed::features(&feed.value("skeleton-minutiae"));
+        minutiae::inner(&mut features, &feed::bool_grid(&feed.value("inner-mask")));
+        feed::assert_features_eq(
+            &features,
+            &feed::features(&feed.value("inner-minutiae")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' minutiae kept inside the mask");
+}
+
+/// `inner-minutiae` → `removed-minutia-clouds`.
+#[test]
+fn clouds() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let (mut checked, mut thinned) = (0, 0);
+    for (id, feed) in dev_feeds(&data) {
+        let mut features = feed::features(&feed.value("inner-minutiae"));
+        let before = features.minutiae.len();
+        minutiae::clouds(&mut features);
+        feed::assert_features_eq(
+            &features,
+            &feed::features(&feed.value("removed-minutia-clouds")),
+            &id,
+        );
+        checked += 1;
+        thinned += usize::from(features.minutiae.len() < before);
+    }
+    println!("{checked} dev scans' minutia clouds removed, {thinned} of them losing some");
+}
+
+/// `removed-minutia-clouds` → `top-minutiae`.
+#[test]
+fn top() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let (mut checked, mut cut) = (0, 0);
+    for (id, feed) in dev_feeds(&data) {
+        let features = feed::features(&feed.value("removed-minutia-clouds"));
+        let before = features.minutiae.len();
+        let top = minutiae::top(features);
+        feed::assert_features_eq(&top, &feed::features(&feed.value("top-minutiae")), &id);
+        checked += 1;
+        cut += usize::from(top.minutiae.len() < before);
+    }
+    println!("{checked} dev scans' top minutiae, {cut} of them cut");
+}
+
+/// The dev feeds need not reach the cut, so this pins it by hand. On a row of points 10 apart, a point's 5th nearest
+/// other is 5 steps away at either end, 4 next to an end and 3 everywhere else. Of 102 points the two ends rank first,
+/// then their neighbours, then the rest tied, in row order (Java's stable sort); the last two tied are cut. A list of
+/// 100 is kept as it is.
+#[test]
+fn top_synthetic() {
+    let row = |count: i32| Features {
+        width: 1100,
+        height: 1,
+        minutiae: (0..count)
+            .map(|i| Minutia {
+                position: Point::new(10 * i, 0),
+                direction: 0.0,
+                kind: Kind::Ending,
+            })
+            .collect(),
+    };
+    let xs = |features: &Features| -> Vec<i32> {
+        features
+            .minutiae
+            .iter()
+            .map(|m| m.position.x / 10)
+            .collect()
+    };
+    let mut expected = vec![0, 101, 1, 100];
+    expected.extend(2..98);
+    assert_eq!(xs(&minutiae::top(row(102))), expected);
+    assert_eq!(xs(&minutiae::top(row(100))), (0..100).collect::<Vec<_>>());
 }

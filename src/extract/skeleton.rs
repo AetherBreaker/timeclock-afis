@@ -14,7 +14,7 @@ pub struct Skeleton {
     pub kind: SkeletonKind,
     pub width: usize,
     pub height: usize,
-    pub minutiae: Vec<SkeletonMinutia>,
+    minutiae: Vec<SkeletonMinutia>,
     /// Every ridge ever added, so no index shifts; `None` once detached, so a detached ridge's minutia indices, which go
     /// stale as minutiae are removed, cannot be read.
     ridges: Vec<Option<Ridge>>,
@@ -24,7 +24,13 @@ pub struct Skeleton {
 pub struct SkeletonMinutia {
     pub position: Point,
     /// The ridges leaving this minutia, each walked away from it.
-    pub ridges: Vec<DirectedRidge>,
+    ridges: Vec<DirectedRidge>,
+}
+
+impl SkeletonMinutia {
+    pub fn ridges(&self) -> &[DirectedRidge] {
+        &self.ridges
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +68,10 @@ impl Skeleton {
             minutiae: Vec::new(),
             ridges: Vec::new(),
         }
+    }
+
+    pub fn minutiae(&self) -> &[SkeletonMinutia] {
+        &self.minutiae
     }
 
     /// Appends a minutia listing no ridges and returns its index.
@@ -136,7 +146,7 @@ impl Skeleton {
 
     /// Re-ends `directed` at minutia `to`: the ridge's listing walked back from its old far end is removed there and
     /// appended at `to`, as Java detaches from the old minutia before attaching to the new one.
-    pub fn move_far_end(&mut self, directed: DirectedRidge, to: usize) {
+    pub(crate) fn move_far_end(&mut self, directed: DirectedRidge, to: usize) {
         let ridge = self.ridges[directed.ridge]
             .as_mut()
             .unwrap_or_else(|| panic!("ridge {} was detached", directed.ridge));
