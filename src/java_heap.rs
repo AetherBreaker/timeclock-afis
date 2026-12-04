@@ -19,14 +19,6 @@ impl<T> JavaHeap<T> {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
     pub fn peek(&self) -> Option<&T> {
         self.items.first()
     }
@@ -74,5 +66,19 @@ impl<T> JavaHeap<T> {
             at = child;
         }
         Some(root)
+    }
+}
+
+#[cfg_attr(
+    not(feature = "stages"),
+    expect(dead_code, reason = "only the heap tests read the size")
+)]
+impl<T> JavaHeap<T> {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 }
