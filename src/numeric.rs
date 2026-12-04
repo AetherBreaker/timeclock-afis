@@ -178,16 +178,6 @@ pub fn opposite_angle(angle: f64) -> f64 {
     if angle < PI { angle + PI } else { angle - PI }
 }
 
-/// `2π - angle`, with 0 mapping to 0.
-pub fn complementary_angle(angle: f64) -> f64 {
-    let complement = PI2 - angle;
-    if complement < PI2 {
-        complement
-    } else {
-        complement - PI2
-    }
-}
-
 /// Centre angle of bucket `bucket` when `[0, 2π)` is cut into `resolution` buckets.
 pub fn bucket_center(bucket: i32, resolution: i32) -> f64 {
     PI2 * f64::from(2 * bucket + 1) / f64::from(2 * resolution)

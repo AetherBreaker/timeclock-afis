@@ -1,21 +1,18 @@
 //! Fingerprint template extraction and matching, reproducing SourceAFIS for Java 3.18.1 exactly.
 
 // Internal modules: `pub` under `stages` for the parity tests, private otherwise. Spelled out per module (no macro) so
-// rustfmt sees the files; the `expect` flags its own removal once the public API uses the whole module.
+// rustfmt sees the files.
 #[cfg(feature = "stages")]
 pub mod extract;
 #[cfg(not(feature = "stages"))]
-#[expect(dead_code, reason = "wired into the public API by a later task")]
 mod extract;
 #[cfg(feature = "stages")]
 pub mod geometry;
 #[cfg(not(feature = "stages"))]
-#[expect(dead_code, reason = "wired into the public API by a later task")]
 mod geometry;
 #[cfg(feature = "stages")]
 pub mod grid;
 #[cfg(not(feature = "stages"))]
-#[expect(dead_code, reason = "wired into the public API by a later task")]
 mod grid;
 #[cfg(feature = "stages")]
 pub mod java_heap;
@@ -28,7 +25,6 @@ mod matcher;
 #[cfg(feature = "stages")]
 pub mod numeric;
 #[cfg(not(feature = "stages"))]
-#[expect(dead_code, reason = "wired into the public API by a later task")]
 mod numeric;
 #[cfg(feature = "stages")]
 pub mod template;
@@ -43,16 +39,23 @@ use std::fmt;
 use template::Searchable;
 
 /// Why an input was rejected.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     /// Template bytes that are not a valid SourceAFIS template.
     Template(String),
+    /// Pixels that do not form an image Java extracts from: an empty side, a pixel count other than width × height, or
+    /// a side that rescales to nothing at 500 dpi.
+    ImageSize(String),
+    /// A dpi outside Java's accepted 20 to 20,000.
+    Dpi(f64),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Template(reason) => write!(f, "not a valid SourceAFIS template: {reason}"),
+            Self::ImageSize(reason) => write!(f, "unusable image size: {reason}"),
+            Self::Dpi(dpi) => write!(f, "dpi {dpi} outside the accepted 20 to 20000"),
         }
     }
 }
@@ -67,6 +70,35 @@ pub struct Template {
 }
 
 impl Template {
+    /// Extracts a template from raw 8-bit grey pixels (row-major, one byte each) scanned at `dpi`, as Java's
+    /// `FingerprintTemplate(FingerprintImage)` does.
+    ///
+    /// Fails, before any work, where Java throws: a dpi outside 20..=20000 (NaN included, which Java's range check
+    /// passes but its rescaling turns into an empty image), an empty side or a pixel count other than
+    /// `width * height`, a side beyond Java's `int`, and a side that rescales to nothing.
+    pub fn from_image(pixels: &[u8], width: u32, height: u32, dpi: f64) -> Result<Self, Error> {
+        if !(20.0..=20_000.0).contains(&dpi) {
+            return Err(Error::Dpi(dpi));
+        }
+        let (width, height) = (width as usize, height as usize);
+        let int = |side: usize| i32::try_from(side).is_ok_and(|side| side > 0);
+        if !int(width) || !int(height) || width.checked_mul(height) != Some(pixels.len()) {
+            return Err(Error::ImageSize(format!(
+                "{} pixels for {width}x{height}",
+                pixels.len()
+            )));
+        }
+        let scaled = |side| extract::image::scaled_size(side, dpi).is_some();
+        if !scaled(width) || !scaled(height) {
+            return Err(Error::ImageSize(format!(
+                "{width}x{height} at {dpi} dpi rescales to nothing"
+            )));
+        }
+        Ok(Self {
+            searchable: Searchable::new(extract::features(pixels, width, height, dpi)),
+        })
+    }
+
     /// Reads template bytes, Java's or this crate's, as Java does: minutiae re-sorted, edge table built.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         Ok(Self {
@@ -105,3 +137,71 @@ const _: fn() = || {
     shareable::<Template>();
     shareable::<Matcher>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review Focus 2: what Java rejects is an `Err`, never a panic; the extremes it accepts extract.
+    #[test]
+    fn from_image_rejects_bad_dpi_and_size() {
+        let pixels = vec![128; 64];
+        for dpi in [19.9, 20_000.1, -500.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                matches!(Template::from_image(&pixels, 8, 8, dpi), Err(Error::Dpi(_))),
+                "dpi {dpi}"
+            );
+        }
+        for (width, height, count) in [(0, 8, 0), (8, 0, 0), (0, 0, 0), (8, 8, 63), (8, 8, 65)] {
+            assert!(
+                matches!(
+                    Template::from_image(&vec![128; count], width, height, 500.0),
+                    Err(Error::ImageSize(_))
+                ),
+                "{count} pixels for {width}x{height}"
+            );
+        }
+        // At 20,000 dpi a side under 20 pixels rounds to 0, where Java fails inside its pipeline.
+        for (width, height) in [(1, 1), (19, 40), (40, 19)] {
+            assert!(
+                matches!(
+                    Template::from_image(
+                        &vec![128; width * height],
+                        width as u32,
+                        height as u32,
+                        20_000.0
+                    ),
+                    Err(Error::ImageSize(_))
+                ),
+                "{width}x{height}"
+            );
+        }
+        for (width, height, dpi) in [
+            (40, 40, 20_000.0),
+            (1, 1, 20.0),
+            (1, 1, 500.0),
+            (8, 8, 500.0),
+        ] {
+            let template =
+                Template::from_image(&vec![128; width * height], width as u32, height as u32, dpi)
+                    .unwrap_or_else(|e| panic!("{width}x{height} at {dpi} dpi: {e}"));
+            assert!(
+                template.searchable.features.minutiae.is_empty(),
+                "{width}x{height} at {dpi} dpi"
+            );
+        }
+    }
+
+    /// Review Focus 1: blank scans give templates with no minutiae, which match nothing.
+    #[test]
+    fn blank_images_extract_no_minutiae() {
+        for fill in [0, 255] {
+            let template = Template::from_image(&vec![fill; 300 * 400], 300, 400, 512.0).unwrap();
+            assert!(
+                template.searchable.features.minutiae.is_empty(),
+                "fill {fill}"
+            );
+            assert_eq!(Matcher::new(&template).score(&template), 0.0, "fill {fill}");
+        }
+    }
+}

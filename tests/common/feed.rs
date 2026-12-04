@@ -184,6 +184,34 @@ pub fn features_bits(features: &Features) -> (i32, i32, Vec<MinutiaBits>) {
     )
 }
 
+/// Asserts two feature sets are equal, directions bit for bit, naming the first differing minutia by index and which of
+/// its fields differ, never their values.
+pub fn assert_features_eq(actual: &Features, expected: &Features, context: &str) {
+    assert!(
+        (actual.width, actual.height) == (expected.width, expected.height),
+        "{context}: size"
+    );
+    assert!(
+        actual.minutiae.len() == expected.minutiae.len(),
+        "{context}: minutia count differs by {}",
+        actual.minutiae.len().abs_diff(expected.minutiae.len())
+    );
+    for (i, (a, e)) in actual.minutiae.iter().zip(&expected.minutiae).enumerate() {
+        let fields: Vec<&str> = [
+            ("position", a.position != e.position),
+            ("direction", a.direction.to_bits() != e.direction.to_bits()),
+            ("kind", a.kind != e.kind),
+        ]
+        .into_iter()
+        .filter_map(|(name, differs)| differs.then_some(name))
+        .collect();
+        assert!(
+            fields.is_empty(),
+            "{context}: minutia {i} differs in {fields:?}"
+        );
+    }
+}
+
 /// An edge table with floats as bits, for exact comparison.
 pub fn edge_table_bits(edges: &[Vec<NeighborEdge>]) -> Vec<Vec<(i32, u32, u32, usize)>> {
     edges
@@ -601,11 +629,11 @@ impl From<&Skeleton> for SkeletonKey {
         SkeletonKey {
             width: skeleton.width,
             height: skeleton.height,
-            minutiae: skeleton.minutiae.iter().map(|m| m.position).collect(),
+            minutiae: skeleton.minutiae().iter().map(|m| m.position).collect(),
             ridges: skeleton
-                .minutiae
+                .minutiae()
                 .iter()
-                .flat_map(|m| &m.ridges)
+                .flat_map(|m| m.ridges())
                 .filter(|directed| !directed.reversed)
                 .map(|directed| {
                     let ridge = skeleton.ridge(directed.ridge);

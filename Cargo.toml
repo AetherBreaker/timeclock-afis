@@ -49,3 +49,7 @@
 [[test]]
   name              = "parity_extract"
   required-features = ["stages"]
+
+[[test]]
+  name              = "parity_end_to_end"
+  required-features = ["stages"]
