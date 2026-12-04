@@ -1,5 +1,5 @@
 //! The block mask: which blocks hold fingerprint, judged by contrast (the contrast masks mark low-contrast blocks) and
-//! cleaned up by vote filters.
+//! cleaned up by vote filters; then that mask per pixel, and an inner mask kept clear of its edges.
 
 use crate::extract::blocks::Blocks;
 use crate::extract::histogram::Histograms;
@@ -168,6 +168,13 @@ pub fn vote(
     border_distance: usize,
 ) -> Grid<bool> {
     let (width, height) = (input.width, input.height);
+    if let Some(mask) = mask {
+        assert_eq!(
+            (mask.width, mask.height),
+            (width, height),
+            "mask sizes differ"
+        );
+    }
     // Summed-area table: `area_sums[(x, y)]` counts the set cells above and left of `(x, y)`.
     let mut area_sums = Grid::new(width + 1, height + 1, 0u32);
     for y in 0..height {
@@ -193,4 +200,57 @@ pub fn vote(
         }
     }
     output
+}
+
+/// The block mask spread over each primary block's pixels.
+pub fn pixel_mask(mask: &Grid<bool>, blocks: &Blocks) -> Grid<bool> {
+    let grid = &blocks.primary;
+    assert_eq!(
+        (mask.width, mask.height),
+        (grid.blocks.x as usize, grid.blocks.y as usize),
+        "mask size differs from the block count"
+    );
+    let mut pixels = Grid::new(blocks.pixels.x as usize, blocks.pixels.y as usize, false);
+    for (by, rows) in grid.y.windows(2).enumerate() {
+        for (bx, columns) in grid.x.windows(2).enumerate() {
+            if mask[(bx, by)] {
+                for y in rows[0]..rows[1] {
+                    for x in columns[0]..columns[1] {
+                        pixels[(x as usize, y as usize)] = true;
+                    }
+                }
+            }
+        }
+    }
+    pixels
+}
+
+/// Java's shrink schedule for its 14-pixel inner border: 1, then doubling (1, 2, 4) while the total stays within 14,
+/// then the remaining 6. Each pass keeps a cell only if the four cells that far away along the axes are set, so these
+/// passes are not one 14-pixel pass; the schedule itself sets the result.
+const INNER_MASK_SHRINKS: [usize; 5] = [1, 1, 2, 4, 6];
+
+/// The pixel mask kept away from its own edges and from the image's: its one-pixel frame dropped, then shrunk by
+/// [`INNER_MASK_SHRINKS`].
+pub fn inner_mask(pixels: &Grid<bool>) -> Grid<bool> {
+    let (width, height) = (pixels.width, pixels.height);
+    let mut inner = Grid::new(width, height, false);
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            inner[(x, y)] = pixels[(x, y)];
+        }
+    }
+    for amount in INNER_MASK_SHRINKS {
+        let mut shrunk = Grid::new(width, height, false);
+        for y in amount..height.saturating_sub(amount) {
+            for x in amount..width.saturating_sub(amount) {
+                shrunk[(x, y)] = inner[(x, y - amount)]
+                    && inner[(x, y + amount)]
+                    && inner[(x - amount, y)]
+                    && inner[(x + amount, y)];
+            }
+        }
+        inner = shrunk;
+    }
+    inner
 }
