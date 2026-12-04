@@ -1,6 +1,6 @@
 //! The input image as the extractor sees it: darkness in 0..=1, resampled to 500 dpi.
 
-use crate::extract::blocks::BLOCK_SIZE;
+use crate::extract::blocks::MAX_BLOCK_SIDE;
 use crate::grid::Grid;
 use crate::numeric::round_half_up;
 
@@ -36,7 +36,8 @@ pub fn decode(pixels: &[u8], width: usize, height: usize) -> Grid<f64> {
 pub fn scaled_size(width: usize, height: usize, dpi: f64) -> Option<(usize, usize)> {
     let side = |pixels: usize| {
         let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
-        let blocks = (i64::from(scaled) + i64::from(BLOCK_SIZE) - 1) / i64::from(BLOCK_SIZE);
+        let blocks =
+            (i64::from(scaled) + i64::from(MAX_BLOCK_SIDE) - 1) / i64::from(MAX_BLOCK_SIDE);
         (scaled > 0 && i64::from(scaled) * (blocks - 1) <= i64::from(i32::MAX))
             .then_some(scaled as usize)
     };
@@ -64,26 +65,29 @@ pub fn rescale(image: &Grid<f64>, dpi: f64) -> Grid<f64> {
     if width == image.width && height == image.height {
         return image.clone();
     }
-    let scale_x = width as f64 / image.width as f64;
-    let scale_y = height as f64 / image.height as f64;
-    let descale_x = 1.0 / scale_x;
-    let descale_y = 1.0 / scale_y;
+    // Output pixels per input pixel along each axis, and its inverse: an output pixel's side in input pixels.
+    let ratio_x = width as f64 / image.width as f64;
+    let ratio_y = height as f64 / image.height as f64;
+    let side_x = 1.0 / ratio_x;
+    let side_y = 1.0 / ratio_y;
     let mut output = Grid::new(width, height, 0.0);
     for y in 0..height {
-        let y1 = y as f64 * descale_y;
-        let y2 = y1 + descale_y;
+        // The output pixel's input rectangle spans `left..right` by `top..bottom`.
+        let top = y as f64 * side_y;
+        let bottom = top + side_y;
         for x in 0..width {
-            let x1 = x as f64 * descale_x;
-            let x2 = x1 + descale_x;
+            let left = x as f64 * side_x;
+            let right = left + side_x;
             let mut sum = 0.0;
-            for oy in y1 as usize..(y2.ceil() as usize).min(image.height) {
-                let ry = ((oy + 1) as f64).min(y2) - (oy as f64).max(y1);
-                for ox in x1 as usize..(x2.ceil() as usize).min(image.width) {
-                    let rx = ((ox + 1) as f64).min(x2) - (ox as f64).max(x1);
-                    sum += rx * ry * image[(ox, oy)];
+            for row in top as usize..(bottom.ceil() as usize).min(image.height) {
+                // Each input pixel is weighted by the part of it inside the rectangle.
+                let height_inside = ((row + 1) as f64).min(bottom) - (row as f64).max(top);
+                for column in left as usize..(right.ceil() as usize).min(image.width) {
+                    let width_inside = ((column + 1) as f64).min(right) - (column as f64).max(left);
+                    sum += width_inside * height_inside * image[(column, row)];
                 }
             }
-            output[(x, y)] = sum * (scale_x * scale_y);
+            output[(x, y)] = sum * (ratio_x * ratio_y);
         }
     }
     output

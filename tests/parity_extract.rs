@@ -7,7 +7,7 @@ use std::path::Path;
 
 use common::ScanRef;
 use common::feed::{self, Feed, KeyRidge, SkeletonKey};
-use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
+use timeclock_afis::extract::blocks::{Blocks, MAX_BLOCK_SIDE};
 use timeclock_afis::extract::skeleton::Skeleton;
 use timeclock_afis::extract::{
     SkeletonKind, binarize, equalize, histogram, image, minutiae, orientation, segmentation,
@@ -108,7 +108,7 @@ fn blocks() {
     let mut checked = 0;
     for (id, feed) in dev_feeds(&data) {
         let scaled = feed::double_grid(&feed.value("scaled-image"));
-        let blocks = Blocks::new(scaled.width, scaled.height, BLOCK_SIZE);
+        let blocks = Blocks::new(scaled.width, scaled.height, MAX_BLOCK_SIDE);
         assert_eq!(blocks, feed::blocks(&feed.value("blocks")), "{id}");
         checked += 1;
     }
@@ -226,7 +226,7 @@ fn relative_mask_compensated_average() {
         height: 10,
         cells,
     };
-    let mask = segmentation::relative_mask(&contrast, &Blocks::new(150, 150, BLOCK_SIZE));
+    let mask = segmentation::relative_mask(&contrast, &Blocks::new(150, 150, MAX_BLOCK_SIDE));
     let mut expected = vec![false; 49];
     expected.resize(100, true);
     assert_eq!(mask.cells, expected);
@@ -262,7 +262,7 @@ fn equalize_blank() {
     for (width, height) in [(1, 1), (40, 31)] {
         for level in [0.0, 0.5, 1.0] {
             let image = Grid::new(width, height, level);
-            let blocks = Blocks::new(width, height, BLOCK_SIZE);
+            let blocks = Blocks::new(width, height, MAX_BLOCK_SIDE);
             let local = histogram::local(&blocks, &image);
             let corners = histogram::smooth(&blocks, &local);
             let mask = segmentation::block_mask(&blocks, &local);
@@ -392,7 +392,7 @@ fn orientation_blank() {
     for (width, height) in [(1, 1), (40, 31)] {
         for level in [-1.0, 0.0, 1.0] {
             let image = Grid::new(width, height, level);
-            let blocks = Blocks::new(width, height, BLOCK_SIZE);
+            let blocks = Blocks::new(width, height, MAX_BLOCK_SIDE);
             let (bw, bh) = (
                 blocks.primary.blocks.x as usize,
                 blocks.primary.blocks.y as usize,
@@ -471,7 +471,7 @@ fn smoothing_blank() {
     for (width, height) in [(1, 1), (40, 31)] {
         for level in [-1.0, 0.0, 1.0] {
             let image = Grid::new(width, height, level);
-            let blocks = Blocks::new(width, height, BLOCK_SIZE);
+            let blocks = Blocks::new(width, height, MAX_BLOCK_SIDE);
             let (bw, bh) = (
                 blocks.primary.blocks.x as usize,
                 blocks.primary.blocks.y as usize,
@@ -608,7 +608,7 @@ fn inner_mask() {
 #[test]
 fn binarize_blank() {
     for (width, height) in [(1, 1), (40, 31)] {
-        let blocks = Blocks::new(width, height, BLOCK_SIZE);
+        let blocks = Blocks::new(width, height, MAX_BLOCK_SIDE);
         let (bw, bh) = (
             blocks.primary.blocks.x as usize,
             blocks.primary.blocks.y as usize,

@@ -8,20 +8,23 @@ use crate::java_heap::JavaHeap;
 use crate::numeric::{angle_distance, opposite_angle, vector_angle};
 
 /// Longest arm, in points, of a pore: two short ridges between the same pair of three-way branchings.
-const MAX_PORE_ARM: usize = 41;
+const LONGEST_PORE_ARM: usize = 41;
 /// Shortest ending ridge, in points, that may be joined across a gap.
-const SHORTEST_JOINED_ENDING: usize = 7;
+const MIN_JOINABLE_RIDGE: usize = 7;
 /// Gaps up to this long are joined whatever their angles.
-const MAX_RUPTURE_SIZE: i32 = 5;
-const MAX_GAP_SIZE: i32 = 20;
+const ANY_ANGLE_GAP_LENGTH: i32 = 5;
+/// Longer gaps up to this long are joined only if both endings point along them.
+const ALIGNED_GAP_LENGTH: i32 = 20;
 /// How far along an ending's ridge the point giving its direction lies.
-const GAP_ANGLE_OFFSET: usize = 22;
+const ENDING_DIRECTION_POINT: usize = 22;
 /// A gap line may cross the skeleton within this many points of either end.
-const TOLERATED_GAP_OVERLAP: usize = 2;
-/// 45° as Java's `Math.toRadians` computes it, with its `π / 180` constant.
-const MAX_GAP_ANGLE: f64 = 45.0 * 0.017_453_292_519_943_295;
-const MIN_TAIL_LENGTH: usize = 21;
-const MIN_FRAGMENT_LENGTH: usize = 22;
+const GAP_END_SLACK: usize = 2;
+/// How far each ending's direction may stray from the gap: 45° as Java's `Math.toRadians` computes it, with its
+/// `π / 180` constant.
+const GAP_ALIGNMENT_TOLERANCE: f64 = 45.0 * 0.017_453_292_519_943_295;
+/// Tails and fragments shorter than these, in points, are removed.
+const TAIL_CUTOFF: usize = 21;
+const FRAGMENT_CUTOFF: usize = 22;
 
 /// Removes minutiae left with no ridge.
 pub fn remove_dots(skeleton: &mut Skeleton) {
@@ -53,8 +56,8 @@ pub fn remove_pores(skeleton: &mut Skeleton) {
             continue;
         };
         if skeleton.minutiae()[end].ridges().len() == 3
-            && skeleton.ridge(arm1.ridge).points.len() <= MAX_PORE_ARM
-            && skeleton.ridge(arm2.ridge).points.len() <= MAX_PORE_ARM
+            && skeleton.ridge(arm1.ridge).points.len() <= LONGEST_PORE_ARM
+            && skeleton.ridge(arm2.ridge).points.len() <= LONGEST_PORE_ARM
         {
             skeleton.detach(arm1.ridge);
             skeleton.detach(arm2.ridge);
@@ -82,17 +85,18 @@ struct Gap {
 pub fn remove_gaps(skeleton: &mut Skeleton) {
     let joinable = |minutia: usize| {
         let listed = skeleton.minutiae()[minutia].ridges();
-        listed.len() == 1 && skeleton.ridge(listed[0].ridge).points.len() >= SHORTEST_JOINED_ENDING
+        listed.len() == 1 && skeleton.ridge(listed[0].ridge).points.len() >= MIN_JOINABLE_RIDGE
     };
-    // The direction an ending's ridge leaves it, towards the point GAP_ANGLE_OFFSET along it, or its far end if shorter.
+    // The direction an ending's ridge leaves it, towards the point ENDING_DIRECTION_POINT along it, or its far end if
+    // shorter.
     let direction = |minutia: usize| {
         let ending = skeleton.minutiae()[minutia].ridges()[0];
         let points = &skeleton.ridge(ending.ridge).points;
-        let sample = if GAP_ANGLE_OFFSET < points.len() {
+        let sample = if ENDING_DIRECTION_POINT < points.len() {
             points[if ending.reversed {
-                points.len() - 1 - GAP_ANGLE_OFFSET
+                points.len() - 1 - ENDING_DIRECTION_POINT
             } else {
-                GAP_ANGLE_OFFSET
+                ENDING_DIRECTION_POINT
             }]
         } else {
             skeleton.minutiae()[skeleton.far_end(ending)].position
@@ -124,11 +128,12 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
             let offset = position2 - position1;
             let distance = offset.length_sq();
             // Very short gaps always qualify; longer ones only if both endings point along the gap, away from it.
-            let qualifies = distance <= MAX_RUPTURE_SIZE * MAX_RUPTURE_SIZE
-                || distance <= MAX_GAP_SIZE * MAX_GAP_SIZE && {
+            let qualifies = distance <= ANY_ANGLE_GAP_LENGTH * ANY_ANGLE_GAP_LENGTH
+                || distance <= ALIGNED_GAP_LENGTH * ALIGNED_GAP_LENGTH && {
                     let gap_direction = vector_angle(offset.to_vec2());
-                    angle_distance(direction(end1), opposite_angle(gap_direction)) <= MAX_GAP_ANGLE
-                        && angle_distance(direction(end2), gap_direction) <= MAX_GAP_ANGLE
+                    angle_distance(direction(end1), opposite_angle(gap_direction))
+                        <= GAP_ALIGNMENT_TOLERANCE
+                        && angle_distance(direction(end2), gap_direction) <= GAP_ALIGNMENT_TOLERANCE
                 };
             if qualifies {
                 queue.push(Gap {
@@ -164,9 +169,7 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
             continue;
         }
         let line = gap.position1.line_to(gap.position2);
-        if (TOLERATED_GAP_OVERLAP..line.len().saturating_sub(TOLERATED_GAP_OVERLAP))
-            .any(|i| shadow[line[i]])
-        {
+        if (GAP_END_SLACK..line.len().saturating_sub(GAP_END_SLACK)).any(|i| shadow[line[i]]) {
             continue;
         }
         for &point in &line {
@@ -186,7 +189,7 @@ pub fn remove_tails(skeleton: &mut Skeleton) {
         }
         let ridge = listed[0];
         if skeleton.minutiae()[skeleton.far_end(ridge)].ridges().len() >= 3
-            && skeleton.ridge(ridge.ridge).points.len() < MIN_TAIL_LENGTH
+            && skeleton.ridge(ridge.ridge).points.len() < TAIL_CUTOFF
         {
             skeleton.detach(ridge.ridge);
         }
@@ -204,7 +207,7 @@ pub fn remove_fragments(skeleton: &mut Skeleton) {
         }
         let ridge = listed[0];
         if skeleton.minutiae()[skeleton.far_end(ridge)].ridges().len() == 1
-            && skeleton.ridge(ridge.ridge).points.len() < MIN_FRAGMENT_LENGTH
+            && skeleton.ridge(ridge.ridge).points.len() < FRAGMENT_CUTOFF
         {
             skeleton.detach(ridge.ridge);
         }

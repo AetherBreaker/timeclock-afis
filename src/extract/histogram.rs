@@ -4,7 +4,7 @@ use crate::extract::blocks::Blocks;
 use crate::grid::Grid;
 
 /// Bins per histogram, spanning grey levels 0.0..1.0.
-pub const HISTOGRAM_DEPTH: usize = 256;
+pub const HISTOGRAM_BINS: usize = 256;
 
 /// One histogram per block, `width` × `height` blocks of `bins` counts each.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,16 +52,16 @@ pub fn local(blocks: &Blocks, image: &Grid<f64>) -> Histograms {
     let mut histograms = Histograms::new(
         grid.blocks.x as usize,
         grid.blocks.y as usize,
-        HISTOGRAM_DEPTH,
+        HISTOGRAM_BINS,
     );
-    let top_bin = HISTOGRAM_DEPTH as i32 - 1;
+    let top_bin = HISTOGRAM_BINS as i32 - 1;
     for (by, rows) in grid.y.windows(2).enumerate() {
         for (bx, columns) in grid.x.windows(2).enumerate() {
             let histogram = histograms.block_mut(bx, by);
             for y in rows[0]..rows[1] {
                 for x in columns[0]..columns[1] {
                     // Truncating, saturating cast as Java's `(int)`, then clamped into the bins.
-                    let bin = (image[(x as usize, y as usize)] * HISTOGRAM_DEPTH as f64) as i32;
+                    let bin = (image[(x as usize, y as usize)] * HISTOGRAM_BINS as f64) as i32;
                     histogram[bin.clamp(0, top_bin) as usize] += 1;
                 }
             }

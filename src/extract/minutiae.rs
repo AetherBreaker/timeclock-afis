@@ -13,11 +13,11 @@ use crate::template::{Features, Kind, Minutia};
 const DIRECTION_FIRST: usize = 1;
 const DIRECTION_LAST: usize = 21;
 /// How far behind a minutia, against its direction, the inner mask must still be set.
-const MASK_DISPLACEMENT: f64 = 10.06;
+const BEHIND_DISTANCE: f64 = 10.06;
 const CLOUD_RADIUS: i32 = 20;
 /// Most other minutiae within `CLOUD_RADIUS` that a kept minutia may have.
-const MAX_CLOUD_SIZE: usize = 4;
-const MAX_MINUTIAE: usize = 100;
+const MAX_CLOUD_NEIGHBORS: usize = 4;
+const MINUTIA_LIMIT: usize = 100;
 /// Which nearest minutia's distance ranks a minutia for the top cut; the minutia itself is the 0th.
 const RANKING_NEIGHBOR: usize = 5;
 
@@ -60,11 +60,11 @@ pub fn collect(ridges: &Skeleton, valleys: &Skeleton) -> Features {
     }
 }
 
-/// Drops minutiae whose point `MASK_DISPLACEMENT` behind them lies outside the inner mask (or the image).
+/// Drops minutiae whose point `BEHIND_DISTANCE` behind them lies outside the inner mask (or the image).
 pub fn inner(features: &mut Features, mask: &Grid<bool>) {
     features.minutiae.retain(|minutia| {
         let behind = unit_vector(f64::from(minutia.direction))
-            .scale(-MASK_DISPLACEMENT)
+            .scale(-BEHIND_DISTANCE)
             .round();
         let at = minutia.position + behind;
         at.x >= 0
@@ -75,7 +75,7 @@ pub fn inner(features: &mut Features, mask: &Grid<bool>) {
     });
 }
 
-/// Drops every minutia with more than `MAX_CLOUD_SIZE` others within `CLOUD_RADIUS`, all judged on the minutiae as
+/// Drops every minutia with more than `MAX_CLOUD_NEIGHBORS` others within `CLOUD_RADIUS`, all judged on the minutiae as
 /// they were before any is dropped.
 pub fn clouds(features: &mut Features) {
     let crowded: Vec<bool> = features
@@ -90,18 +90,18 @@ pub fn clouds(features: &mut Features) {
                 })
                 .count();
             // `near` counts the minutia itself.
-            near - 1 > MAX_CLOUD_SIZE
+            near - 1 > MAX_CLOUD_NEIGHBORS
         })
         .collect();
     let mut crowded = crowded.into_iter();
     features.minutiae.retain(|_| !crowded.next().unwrap());
 }
 
-/// Keeps at most `MAX_MINUTIAE`, the ones farthest from their `RANKING_NEIGHBOR`th nearest minutia. A cut list is
+/// Keeps at most `MINUTIA_LIMIT`, the ones farthest from their `RANKING_NEIGHBOR`th nearest minutia. A cut list is
 /// ordered by that distance, farthest first, ties in collection order (Java's stable sort); a list within the limit is
 /// returned as it is.
 pub fn top(mut features: Features) -> Features {
-    if features.minutiae.len() <= MAX_MINUTIAE {
+    if features.minutiae.len() <= MINUTIA_LIMIT {
         return features;
     }
     let mut distances = Vec::with_capacity(features.minutiae.len());
@@ -122,7 +122,7 @@ pub fn top(mut features: Features) -> Features {
     ranked.sort_by_key(|&(distance, _)| Reverse(distance));
     features.minutiae = ranked
         .into_iter()
-        .take(MAX_MINUTIAE)
+        .take(MINUTIA_LIMIT)
         .map(|(_, minutia)| minutia)
         .collect();
     features

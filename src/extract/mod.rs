@@ -15,7 +15,7 @@ pub mod thinning;
 
 use crate::grid::Grid;
 use crate::template::Features;
-use blocks::{BLOCK_SIZE, Blocks};
+use blocks::{Blocks, MAX_BLOCK_SIDE};
 
 /// Which skeleton a stage works on: ridges are traced from the binarised image, valleys from its inverse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum SkeletonKind {
 /// those first.
 pub fn features(pixels: &[u8], width: usize, height: usize, dpi: f64) -> Features {
     let image = image::rescale(&image::decode(pixels, width, height), dpi);
-    let blocks = Blocks::new(image.width, image.height, BLOCK_SIZE);
+    let blocks = Blocks::new(image.width, image.height, MAX_BLOCK_SIDE);
     let histograms = histogram::local(&blocks, &image);
     let mask = segmentation::block_mask(&blocks, &histograms);
     let equalized = equalize::equalize(
