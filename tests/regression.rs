@@ -1,13 +1,25 @@
 //! Checks against committed, non-production fixtures recorded from Java (`tests/fixtures`), and hand-derived cases.
 
-use std::cmp::Ordering;
-use std::path::Path;
+mod common;
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use common::feed::{self, Feed};
 use serde_json::Value;
-use timeclock_afis::extract::{orientation, smoothing};
+use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
+use timeclock_afis::extract::{
+    SkeletonKind, binarize, equalize, histogram, image, minutiae, orientation, segmentation,
+    skeleton, skeleton_filters, smoothing, thinning,
+};
 use timeclock_afis::geometry::Point;
+use timeclock_afis::grid::Grid;
 use timeclock_afis::java_heap::JavaHeap;
-use timeclock_afis::numeric;
+use timeclock_afis::template::Features;
+use timeclock_afis::{Error, Matcher, Template, numeric};
 
 fn fixture(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -259,4 +271,229 @@ fn line_to_matches_java() {
     // Axis-aligned, backwards.
     assert_eq!(line((0, 0), (0, -3)), [(0, 0), (0, -1), (0, -2), (0, -3)]);
     assert_eq!(line((5, 7), (2, 7)), [(5, 7), (4, 7), (3, 7), (2, 7)]);
+}
+
+// ---- Synthetic images (harness/synth.py), with Java's outputs recorded by `record.py synthetic` ----
+
+fn synthetic_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic")
+}
+
+struct Synthetic {
+    /// Output stem: the manifest's `name`, else the file's.
+    name: String,
+    width: u32,
+    height: u32,
+    dpi: f64,
+    pixels: Vec<u8>,
+}
+
+impl Synthetic {
+    /// Java's exception class where it threw, else `None` (a template was recorded).
+    fn java_error(&self) -> Option<String> {
+        let path = synthetic_dir().join(format!("templates/{}.error", self.name));
+        path.exists().then(|| {
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .trim_end()
+                .to_owned()
+        })
+    }
+
+    fn java_template(&self) -> Vec<u8> {
+        let path = synthetic_dir().join(format!("templates/{}.cbor", self.name));
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+}
+
+/// Every manifest entry with its pixels, in manifest order.
+fn synthetic_images() -> &'static [Synthetic] {
+    static IMAGES: OnceLock<Vec<Synthetic>> = OnceLock::new();
+    IMAGES.get_or_init(|| {
+        let manifest = fixture("synthetic/manifest.json");
+        manifest["images"]
+            .as_array()
+            .expect("images")
+            .iter()
+            .map(|image| {
+                let file = image["file"].as_str().expect("file");
+                let mut pixels = Vec::new();
+                let path = synthetic_dir().join(file);
+                flate2::read::GzDecoder::new(
+                    std::fs::File::open(&path)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+                )
+                .read_to_end(&mut pixels)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let size = |key: &str| u32::try_from(image[key].as_u64().expect(key)).unwrap();
+                Synthetic {
+                    name: image["name"].as_str().map_or_else(
+                        || file.strip_suffix(".raw.gz").expect(".raw.gz").to_owned(),
+                        str::to_owned,
+                    ),
+                    width: size("width"),
+                    height: size("height"),
+                    dpi: image["dpi"].as_f64().expect("dpi"),
+                    pixels,
+                }
+            })
+            .collect()
+    })
+}
+
+/// Each synthetic image through the public API, extracted once for every test that needs it.
+fn synthetic_templates() -> &'static [Result<Template, Error>] {
+    static TEMPLATES: OnceLock<Vec<Result<Template, Error>>> = OnceLock::new();
+    TEMPLATES.get_or_init(|| {
+        synthetic_images()
+            .iter()
+            .map(|image| Template::from_image(&image.pixels, image.width, image.height, image.dpi))
+            .collect()
+    })
+}
+
+/// The CBOR text item for a version string (always under 24 bytes).
+fn cbor_text(text: &str) -> Vec<u8> {
+    assert!(text.len() < 24);
+    let mut out = vec![0x60 | text.len() as u8];
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+/// Java's bytes where it made a template; where it threw, an `Err` of the variant its exception class means.
+#[test]
+fn synthetic_templates_match_java() {
+    // The version is the map's first value, right after the 0xbf head and the "version" key.
+    let prefix = 1 + cbor_text("version").len();
+    let ours = cbor_text(concat!(env!("CARGO_PKG_VERSION"), "-timeclock-afis"));
+    let java = cbor_text("3.18.1-java");
+    let (mut made, mut failed) = (0, 0);
+    for (image, result) in synthetic_images().iter().zip(synthetic_templates()) {
+        let name = &image.name;
+        match (image.java_error(), result) {
+            (None, Ok(template)) => {
+                let bytes = template.to_bytes();
+                assert_eq!(bytes[prefix..prefix + ours.len()], ours, "{name}: version");
+                let mut masked = bytes[..prefix].to_vec();
+                masked.extend_from_slice(&java);
+                masked.extend_from_slice(&bytes[prefix + ours.len()..]);
+                assert!(
+                    masked == image.java_template(),
+                    "{name}: template differs from Java's"
+                );
+                made += 1;
+            }
+            (Some(class), Err(error)) => {
+                let dpi_rejected = !(20.0..=20_000.0).contains(&image.dpi);
+                let expected = match class.as_str() {
+                    // Java's dpi and image validation both throw this.
+                    "java.lang.IllegalArgumentException" if dpi_rejected => {
+                        matches!(error, Error::Dpi(_))
+                    }
+                    // A rescaled side of 0 divides by zero in the block map; an earlier block bound wrapped reads
+                    // before the image's first pixel.
+                    "java.lang.IllegalArgumentException"
+                    | "java.lang.ArithmeticException"
+                    | "java.lang.ArrayIndexOutOfBoundsException" => {
+                        matches!(error, Error::ImageSize(_))
+                    }
+                    _ => panic!("{name}: no Rust error mapped for Java's {class}"),
+                };
+                assert!(expected, "{name}: Java threw {class}, Rust gave {error:?}");
+                failed += 1;
+            }
+            (Some(class), Ok(_)) => panic!("{name}: Java threw {class}, Rust extracted a template"),
+            (None, Err(error)) => panic!("{name}: Java extracted a template, Rust failed: {error}"),
+        }
+    }
+    assert!(made > 0 && failed > 0);
+    println!("{made} templates equal Java's, {failed} failures where Java's");
+}
+
+/// Every pair of Java's synthetic templates, self pairs included, scored bit for bit as Java did.
+#[test]
+fn synthetic_scores_match_java() {
+    let templates: HashMap<&str, &Template> = synthetic_images()
+        .iter()
+        .zip(synthetic_templates())
+        .filter_map(|(image, result)| result.as_ref().ok().map(|t| (image.name.as_str(), t)))
+        .collect();
+    let mut matchers: HashMap<&str, Matcher> = HashMap::new();
+    let scores = fixture("synthetic/scores.json");
+    let rows = scores["scores"].as_array().expect("scores");
+    assert_eq!(rows.len(), templates.len() * templates.len());
+    for row in rows {
+        let (probe, candidate) = (
+            row["probe"].as_str().expect("probe"),
+            row["candidate"].as_str().expect("candidate"),
+        );
+        let matcher = matchers
+            .entry(probe)
+            .or_insert_with(|| Matcher::new(templates[probe]));
+        let score = matcher.score(templates[candidate]);
+        assert_eq!(
+            score.to_bits(),
+            double(&row["score"]).to_bits(),
+            "{probe} vs {candidate}"
+        );
+    }
+    println!("{} synthetic pairs scored as Java", rows.len());
+}
+
+/// The stages' minutiae before filtering, and after, for every image Java extracted.
+#[test]
+fn synthetic_minutiae_match_java() {
+    let mut checked = 0;
+    for image in synthetic_images() {
+        if image.java_error().is_some() {
+            continue;
+        }
+        let name = &image.name;
+        let java = Feed::open(synthetic_dir().join(format!("minutiae/{name}.zip")));
+        let (width, height) = (image.width as usize, image.height as usize);
+        let scaled = image::rescale(&image::decode(&image.pixels, width, height), image.dpi);
+        let blocks = Blocks::new(scaled.width, scaled.height, BLOCK_SIZE);
+        let histograms = histogram::local(&blocks, &scaled);
+        let mask = segmentation::block_mask(&blocks, &histograms);
+        let equalized = equalize::equalize(
+            &blocks,
+            &scaled,
+            &histogram::smooth(&blocks, &histograms),
+            &mask,
+        );
+        let orientation = orientation::compute(&equalized, &mask, &blocks);
+        let parallel = smoothing::parallel(&equalized, &orientation, &mask, &blocks);
+        let orthogonal = smoothing::orthogonal(&parallel, &orientation, &mask, &blocks);
+        let pixel_mask = segmentation::pixel_mask(&mask, &blocks);
+        let mut binary = binarize::binarize(&parallel, &orthogonal, &pixel_mask);
+        binarize::cleanup(&mut binary, &pixel_mask);
+        let inverted = binarize::invert(&binary, &pixel_mask);
+        let skeleton = |binary: &Grid<bool>, kind| {
+            let mut skeleton = skeleton::trace(&thinning::thin(binary), kind);
+            skeleton_filters::remove_dots(&mut skeleton);
+            skeleton_filters::remove_pores(&mut skeleton);
+            skeleton_filters::remove_gaps(&mut skeleton);
+            skeleton_filters::remove_tails(&mut skeleton);
+            skeleton_filters::remove_fragments(&mut skeleton);
+            skeleton
+        };
+        let mut features: Features = minutiae::collect(
+            &skeleton(&binary, SkeletonKind::Ridges),
+            &skeleton(&inverted, SkeletonKind::Valleys),
+        );
+        feed::assert_features_eq(
+            &features,
+            &feed::features(&java.value("skeleton-minutiae")),
+            &format!("{name} skeleton-minutiae"),
+        );
+        minutiae::inner(&mut features, &segmentation::inner_mask(&pixel_mask));
+        minutiae::clouds(&mut features);
+        feed::assert_features_eq(
+            &minutiae::top(features),
+            &feed::features(&java.value("top-minutiae")),
+            &format!("{name} top-minutiae"),
+        );
+        checked += 1;
+    }
+    println!("{checked} synthetic images' minutiae equal Java's");
 }
