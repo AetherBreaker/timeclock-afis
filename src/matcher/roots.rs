@@ -1,16 +1,16 @@
 //! Root pairs: probe and candidate minutiae that start an edge matching between the two templates.
 
-use super::hash::{bucket, matching};
-use super::{Pair, Probe};
+use super::hash::bucket;
+use super::{LENGTH_TOLERANCE, Pair, Probe, angles_match};
 use crate::template::Searchable;
 use crate::template::edges::EdgeShape;
 
 /// Matching edges examined (duplicates included) before the search stops.
-const MAX_TRIED_ROOTS: usize = 70;
+const MATCHED_EDGE_LIMIT: usize = 70;
 /// Candidate edges at least this long are tried first: a long edge pins down a pairing better.
-const MIN_ROOT_EDGE_LENGTH: i32 = 58;
+const LONG_EDGE_LENGTH: i32 = 58;
 /// Candidate edges looked up in the hash before the search stops.
-const MAX_ROOT_EDGE_LOOKUPS: usize = 1633;
+const LOOKUP_LIMIT: usize = 1633;
 
 /// Distinct root pairs in discovery order.
 ///
@@ -30,11 +30,16 @@ pub fn roots(probe: &Probe, candidate: &Searchable) -> Vec<Pair> {
                 for reference in (phase..count).step_by(period + 1) {
                     let neighbor = (reference + period) % count;
                     let edge = EdgeShape::new(&minutiae[reference], &minutiae[neighbor]);
-                    if (edge.length >= MIN_ROOT_EDGE_LENGTH) == short_edges {
+                    if (edge.length >= LONG_EDGE_LENGTH) == short_edges {
                         continue;
                     }
                     for found in probe.hash.get(&bucket(&edge)).into_iter().flatten() {
-                        if !matching(&found.shape, &edge) {
+                        // The bucket holds every probe edge that can match, and some that don't.
+                        let probe_edge = &found.shape;
+                        let matches = (probe_edge.length - edge.length).abs() <= LENGTH_TOLERANCE
+                            && angles_match(probe_edge.reference_angle, edge.reference_angle)
+                            && angles_match(probe_edge.neighbor_angle, edge.neighbor_angle);
+                        if !matches {
                             continue;
                         }
                         let pair = Pair {
@@ -45,12 +50,12 @@ pub fn roots(probe: &Probe, candidate: &Searchable) -> Vec<Pair> {
                             roots.push(pair);
                         }
                         tried += 1;
-                        if tried >= MAX_TRIED_ROOTS {
+                        if tried >= MATCHED_EDGE_LIMIT {
                             return roots;
                         }
                     }
                     lookups += 1;
-                    if lookups >= MAX_ROOT_EDGE_LOOKUPS {
+                    if lookups >= LOOKUP_LIMIT {
                         return roots;
                     }
                 }

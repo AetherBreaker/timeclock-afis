@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::{Edge, MAX_DISTANCE_ERROR, Pair, Probe, angles_match};
+use super::{Edge, LENGTH_TOLERANCE, Pair, Probe, angles_match};
 use crate::java_heap::JavaHeap;
 use crate::template::Searchable;
 
@@ -31,7 +31,7 @@ pub struct Pairing {
     /// Per candidate minutia, whether it is paired.
     taken: Vec<bool>,
     /// Per probe minutia, the supporting edges its pair counts. Java counts them whether or not it collects them.
-    supporting: Vec<i32>,
+    pub(super) supporting: Vec<i32>,
     queue: JavaHeap<Queued>,
 }
 
@@ -59,11 +59,6 @@ impl Pairing {
             supporting: vec![0; probe_count],
             queue: JavaHeap::new(by_length),
         }
-    }
-
-    /// Supporting edges counted at the pair of probe minutia `probe`.
-    pub(super) fn supporting_edges(&self, probe: usize) -> i32 {
-        self.supporting[probe]
     }
 
     /// Replaces the pairing with the one grown from `root`.
@@ -104,13 +99,13 @@ impl Pairing {
         for candidate_edge in candidate_star {
             let length = candidate_edge.shape.length;
             while start < probe_star.len()
-                && probe_star[start].shape.length < length - MAX_DISTANCE_ERROR
+                && probe_star[start].shape.length < length - LENGTH_TOLERANCE
             {
                 start += 1;
             }
             end = end.max(start);
             while end < probe_star.len()
-                && probe_star[end].shape.length <= length + MAX_DISTANCE_ERROR
+                && probe_star[end].shape.length <= length + LENGTH_TOLERANCE
             {
                 end += 1;
             }

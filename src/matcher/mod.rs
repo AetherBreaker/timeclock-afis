@@ -22,16 +22,16 @@ use crate::numeric::f32_angle;
 use crate::template::Searchable;
 
 /// Largest difference in edge length two matching edges may have.
-const MAX_DISTANCE_ERROR: i32 = 13;
+const LENGTH_TOLERANCE: i32 = 13;
 /// Largest difference in either edge angle two matching edges may have: 10°, in Java's `float` arithmetic.
-const MAX_ANGLE_ERROR: f32 = f32_angle::PI / 180.0 * 10.0;
-const COMPLEMENTARY_MAX_ANGLE_ERROR: f32 = f32_angle::complementary(MAX_ANGLE_ERROR);
+const ANGLE_TOLERANCE: f32 = f32_angle::PI / 180.0 * 10.0;
+const ANGLE_TOLERANCE_COMPLEMENT: f32 = f32_angle::complementary(ANGLE_TOLERANCE);
 
-/// Whether two angles are within [`MAX_ANGLE_ERROR`] of each other, measured as Java does: the wrapped difference is
+/// Whether two angles are within [`ANGLE_TOLERANCE`] of each other, measured as Java does: the wrapped difference is
 /// near 0 or near 2π.
 fn angles_match(probe: f32, candidate: f32) -> bool {
     let difference = f32_angle::difference(probe, candidate);
-    difference <= MAX_ANGLE_ERROR || difference >= COMPLEMENTARY_MAX_ANGLE_ERROR
+    difference <= ANGLE_TOLERANCE || difference >= ANGLE_TOLERANCE_COMPLEMENT
 }
 
 /// A probe minutia paired with a candidate minutia, by index.
