@@ -9,7 +9,7 @@ use common::ScanRef;
 use common::feed::{self, Feed};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
 use timeclock_afis::extract::{
-    binarize, equalize, histogram, image, orientation, segmentation, smoothing,
+    binarize, equalize, histogram, image, orientation, segmentation, smoothing, thinning,
 };
 use timeclock_afis::grid::Grid;
 use timeclock_afis::numeric;
@@ -630,6 +630,53 @@ fn binarize_blank() {
                         masked && edge_distance >= 15,
                         "{context} at ({x}, {y})"
                     );
+                }
+            }
+        }
+    }
+}
+
+/// Both skeletons: Java logs each kind's binary input and thinned output under the kind's key prefix.
+#[test]
+fn thinning() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        for prefix in ["ridges-", "valleys-"] {
+            feed::assert_grid_eq(
+                &thinning::thin(&feed::bool_grid(
+                    &feed.value(&format!("{prefix}binarized-skeleton")),
+                )),
+                &feed::bool_grid(&feed.value(&format!("{prefix}thinned-skeleton"))),
+                &format!("{id} {prefix}"),
+            );
+            checked += 1;
+        }
+    }
+    println!("{checked} skeletons thinned");
+}
+
+/// Blank and tiny images thin without panicking. Nothing thins from nothing, the one-pixel frame never survives (so
+/// images under 3x3 thin to nothing), and thinning only ever clears pixels.
+#[test]
+fn thinning_blank() {
+    for (width, height) in [(0, 0), (1, 1), (2, 2), (3, 3), (1, 40), (40, 31)] {
+        for fill in [false, true] {
+            let context = format!("{width}x{height}, fill {fill}");
+            let thinned = thinning::thin(&Grid::new(width, height, fill));
+            assert_eq!(
+                (thinned.width, thinned.height),
+                (width, height),
+                "{context}"
+            );
+            for y in 0..height {
+                for x in 0..width {
+                    let frame = x == 0 || y == 0 || x == width - 1 || y == height - 1;
+                    if !fill || frame {
+                        assert!(!thinned[(x, y)], "{context} at ({x}, {y})");
+                    }
                 }
             }
         }

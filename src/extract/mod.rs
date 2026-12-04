@@ -8,3 +8,11 @@ pub mod image;
 pub mod orientation;
 pub mod segmentation;
 pub mod smoothing;
+pub mod thinning;
+
+/// Which skeleton a stage works on: ridges are traced from the binarised image, valleys from its inverse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkeletonKind {
+    Ridges,
+    Valleys,
+}
