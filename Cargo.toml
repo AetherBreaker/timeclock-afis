@@ -1,0 +1,31 @@
+[package]
+  name    = "timeclock-afis"
+  version = "0.1.0"
+  edition = "2024"
+  publish = false
+
+[lib]
+  name       = "timeclock_afis"
+  crate-type = ["cdylib", "rlib"]
+
+[features]
+  # The PyO3 extension module; maturin builds with it (pyproject [tool.maturin].features).
+  python = ["dep:pyo3"]
+  # Exposes every pipeline stage to the parity tests. Published wheels never enable it.
+  stages = []
+
+[dependencies]
+  astro-float = "0.9.6"
+  libm        = "0.2.16"
+  pyo3        = { version = "0.30.1", features = ["extension-module"], optional = true }
+
+[dev-dependencies]
+  ciborium   = "0.2.2"
+  serde_json = "1.0.154"
+  zip        = "9.9.0"
+
+# Parity tests: release speed, with overflow checks so a missed Java wrap-around panics instead of passing by luck.
+[profile.parity]
+  inherits         = "release"
+  overflow-checks  = true
+  debug-assertions = true
