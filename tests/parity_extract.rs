@@ -8,8 +8,9 @@ use std::path::Path;
 use common::ScanRef;
 use common::feed::{self, Feed};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
-use timeclock_afis::extract::{equalize, histogram, image, segmentation};
+use timeclock_afis::extract::{equalize, histogram, image, orientation, segmentation};
 use timeclock_afis::grid::Grid;
+use timeclock_afis::numeric;
 
 /// The dpi the recorder gives every production scan.
 const SCAN_DPI: f64 = 512.0;
@@ -272,6 +273,130 @@ fn equalize_blank() {
                 forced.cells.iter().all(|cell| (-1.0..=1.0).contains(cell)),
                 "{context}: forced"
             );
+        }
+    }
+}
+
+#[test]
+fn pixelwise_orientation() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let equalized = feed::double_grid(&feed.value("equalized-image"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_vector_grid_bits(
+            &orientation::pixelwise(&equalized, &mask, &blocks),
+            &feed::vector_grid(&feed.value("pixelwise-orientation")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' pixelwise orientations");
+}
+
+#[test]
+fn block_orientation() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let pixelwise = feed::vector_grid(&feed.value("pixelwise-orientation"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_vector_grid_bits(
+            &orientation::blocks(&pixelwise, &mask, &blocks),
+            &feed::vector_grid(&feed.value("block-orientation")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' block orientations");
+}
+
+#[test]
+fn smoothed_orientation() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let sums = feed::vector_grid(&feed.value("block-orientation"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_vector_grid_bits(
+            &orientation::smooth(&sums, &mask),
+            &feed::vector_grid(&feed.value("smoothed-orientation")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' smoothed orientations");
+}
+
+/// The whole chain from the equalised image. Java logs no angle key, so the expected angles are Java's last step
+/// applied here to its `smoothed-orientation`: the vector's angle in masked blocks, 0 elsewhere.
+#[test]
+fn orientation_angles() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let equalized = feed::double_grid(&feed.value("equalized-image"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        let smoothed = feed::vector_grid(&feed.value("smoothed-orientation"));
+        let expected = Grid {
+            width: smoothed.width,
+            height: smoothed.height,
+            cells: smoothed
+                .cells
+                .iter()
+                .zip(&mask.cells)
+                .map(|(&vector, &masked)| {
+                    if masked {
+                        numeric::vector_angle(vector)
+                    } else {
+                        0.0
+                    }
+                })
+                .collect(),
+        };
+        feed::assert_grid_bits(
+            &orientation::compute(&equalized, &mask, &blocks),
+            &expected,
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' block angles");
+}
+
+/// Blank images (uniform black, grey, white; a single pixel) give zero angles without panicking, with the chain's own
+/// all-background mask and with every block forced into the mask: no pixel is brighter than its neighbours.
+#[test]
+fn orientation_blank() {
+    for (width, height) in [(1, 1), (40, 31)] {
+        for level in [-1.0, 0.0, 1.0] {
+            let image = Grid::new(width, height, level);
+            let blocks = Blocks::new(width, height, BLOCK_SIZE);
+            let (bw, bh) = (
+                blocks.primary.blocks.x as usize,
+                blocks.primary.blocks.y as usize,
+            );
+            for masked in [false, true] {
+                let mask = Grid::new(bw, bh, masked);
+                let angles = orientation::compute(&image, &mask, &blocks);
+                let context = format!("{width}x{height} at {level}, masked {masked}");
+                assert_eq!((angles.width, angles.height), (bw, bh), "{context}");
+                assert!(
+                    angles.cells.iter().all(|&angle| angle.to_bits() == 0),
+                    "{context}"
+                );
+            }
         }
     }
 }

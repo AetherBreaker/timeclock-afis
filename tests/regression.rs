@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::path::Path;
 
 use serde_json::Value;
+use timeclock_afis::extract::orientation;
 use timeclock_afis::java_heap::JavaHeap;
 use timeclock_afis::numeric;
 
@@ -144,5 +145,41 @@ fn atan2_matches_java() {
             expected.to_bits(),
             "atan2({y:e}, {x:e})"
         );
+    }
+}
+
+/// The pixelwise-orientation sampling plan, offsets and orientation vectors bit for bit, as SourceAFIS builds it.
+#[test]
+fn sampling_plan_matches_java() {
+    let tables = fixture("tables.json");
+    let expected = tables["sampling_plan"].as_array().expect("sampling_plan");
+    let plan = orientation::sampling_plan();
+    assert_eq!(plan.len(), expected.len(), "splits");
+    for (index, (split, expected)) in plan.iter().zip(expected).enumerate() {
+        let expected = expected.as_array().expect("split");
+        assert_eq!(split.len(), expected.len(), "split {index} length");
+        for (j, (sample, expected)) in split.iter().zip(expected).enumerate() {
+            let offset = &expected["offset"];
+            let orientation = &expected["orientation"];
+            assert_eq!(
+                (i64::from(sample.offset.x), i64::from(sample.offset.y)),
+                (
+                    offset[0].as_i64().expect("x"),
+                    offset[1].as_i64().expect("y")
+                ),
+                "split {index} sample {j} offset"
+            );
+            assert_eq!(
+                (
+                    sample.orientation.x.to_bits(),
+                    sample.orientation.y.to_bits()
+                ),
+                (
+                    double(&orientation[0]).to_bits(),
+                    double(&orientation[1]).to_bits()
+                ),
+                "split {index} sample {j} orientation"
+            );
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! Integer and floating-point plane geometry.
 
 use std::cmp::Ordering;
-use std::ops::{Add, Neg, Sub};
+use std::ops::{Add, AddAssign, Neg, Sub};
 
 use crate::numeric::round_half_up;
 
@@ -93,7 +93,14 @@ impl Vec2 {
     }
 }
 
-/// An axis-aligned integer rectangle: `x..x + width` by `y..y + height`.
+impl AddAssign for Vec2 {
+    fn add_assign(&mut self, other: Self) {
+        self.x += other.x;
+        self.y += other.y;
+    }
+}
+
+/// An axis-aligned integer rectangle:`x..x + width` by `y..y + height`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rect {
     pub x: i32,

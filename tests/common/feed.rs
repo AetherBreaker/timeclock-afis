@@ -8,7 +8,7 @@ use std::path::Path;
 use ciborium::Value;
 use timeclock_afis::extract::blocks::{BlockGrid, Blocks};
 use timeclock_afis::extract::histogram::Histograms;
-use timeclock_afis::geometry::Point;
+use timeclock_afis::geometry::{Point, Vec2};
 use timeclock_afis::grid::Grid;
 use timeclock_afis::matcher::{Edge, Pair, Probe, ScoreDetail};
 use timeclock_afis::template::edges::{EdgeShape, NeighborEdge};
@@ -374,6 +374,23 @@ pub fn double_grid(value: &Value) -> Grid<f64> {
     }
 }
 
+/// A `DoublePointMatrix` key (`pixelwise-orientation`, ...): each cell's x and y, interleaved.
+pub fn vector_grid(value: &Value) -> Grid<Vec2> {
+    let (pairs, rest) = array(field(value, "vectors")).as_chunks::<2>();
+    assert!(rest.is_empty(), "odd vector component count");
+    Grid {
+        width: index(field(value, "width")),
+        height: index(field(value, "height")),
+        cells: pairs
+            .iter()
+            .map(|[x, y]| Vec2 {
+                x: double(x),
+                y: double(y),
+            })
+            .collect(),
+    }
+}
+
 /// A `BooleanMatrix` key (`absolute-contrast-mask`, `filtered-mask`, ...).
 pub fn bool_grid(value: &Value) -> Grid<bool> {
     Grid {
@@ -428,17 +445,41 @@ fn differing_cells<T>(
         .collect()
 }
 
+/// Distance in representable doubles: the bits mapped to integers that order as the doubles do.
+fn ulps(actual: f64, expected: f64) -> u128 {
+    let ordered = |value: f64| {
+        let bits = value.to_bits() as i64;
+        i128::from(if bits < 0 { i64::MIN - bits } else { bits })
+    };
+    (ordered(actual) - ordered(expected)).unsigned_abs()
+}
+
 /// Asserts two grids have the same size and bit-identical cells.
 pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str) {
     let differing = differing_cells(actual, expected, context, |a, e| a.to_bits() != e.to_bits());
     if let Some(&first) = differing.first() {
-        // Distance in representable doubles: the bits mapped to integers that order as the doubles do.
-        let ordered = |value: f64| {
-            let bits = value.to_bits() as i64;
-            i128::from(if bits < 0 { i64::MIN - bits } else { bits })
+        let ulps = |i: usize| ulps(actual.cells[i], expected.cells[i]);
+        panic!(
+            "{context}: {} cells differ, first at ({}, {}) by {} ulps, at most {} ulps",
+            differing.len(),
+            first % actual.width,
+            first / actual.width,
+            ulps(first),
+            differing.iter().map(|&i| ulps(i)).max().unwrap()
+        );
+    }
+}
+
+/// Asserts two vector grids have the same size and bit-identical cells, both components.
+pub fn assert_vector_grid_bits(actual: &Grid<Vec2>, expected: &Grid<Vec2>, context: &str) {
+    let bits = |v: &Vec2| (v.x.to_bits(), v.y.to_bits());
+    let differing = differing_cells(actual, expected, context, |a, e| bits(a) != bits(e));
+    if let Some(&first) = differing.first() {
+        // The larger of the two components' distances.
+        let ulps = |i: usize| {
+            let (a, e) = (actual.cells[i], expected.cells[i]);
+            ulps(a.x, e.x).max(ulps(a.y, e.y))
         };
-        let ulps =
-            |i: usize| (ordered(actual.cells[i]) - ordered(expected.cells[i])).unsigned_abs();
         panic!(
             "{context}: {} cells differ, first at ({}, {}) by {} ulps, at most {} ulps",
             differing.len(),

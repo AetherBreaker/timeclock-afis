@@ -4,4 +4,5 @@ pub mod blocks;
 pub mod equalize;
 pub mod histogram;
 pub mod image;
+pub mod orientation;
 pub mod segmentation;
