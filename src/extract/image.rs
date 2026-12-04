@@ -26,18 +26,19 @@ pub fn decode(pixels: &[u8], width: usize, height: usize) -> Grid<f64> {
 ///
 /// `None` for a size Java's pipeline throws on whatever its heap:
 /// - a scaled side not positive: a zero side divides by zero in the block map, a negative one is a negative array size;
-/// - a scaled side whose block-map bounds wrap (`side * ceil(side / 15)` beyond `int`, from 179,476 pixels): the first
-///   wrapped bound is negative, so the block starting there reads pixels left of (or above) the image. Where only the
-///   last bound wraps (a few sizes just past the limit) Java instead runs on with an empty last block column, which
-///   this port does not reproduce and rejects too;
+/// - a scaled side where a block-map bound before the last wraps (`side * (ceil(side / 15) - 1)` beyond `int`, from
+///   179,481 pixels): that bound is negative, so the block starting there reads pixels left of (or above) the image.
+///   From 179,476 to 179,480 pixels only the last bound wraps: Java runs on with an empty last block, leaving the
+///   pixels past the one before it in no block, and so does `Blocks::new`;
 /// - an image-sized array longer than [`MAX_ARRAY`]. The longest are the input's `byte[]` and decoded `double[]`
 ///   (`width * height`) and the pixelwise orientation field (`2 * scaled width * scaled height` doubles), which also
-///   covers every rescaled grid. The block histograms stay far below the limit while no block bound wraps.
+///   covers every rescaled grid. The block histograms stay below the limit.
 pub fn scaled_size(width: usize, height: usize, dpi: f64) -> Option<(usize, usize)> {
     let side = |pixels: usize| {
         let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
         let blocks = (i64::from(scaled) + i64::from(BLOCK_SIZE) - 1) / i64::from(BLOCK_SIZE);
-        (scaled > 0 && i64::from(scaled) * blocks <= i64::from(i32::MAX)).then_some(scaled as usize)
+        (scaled > 0 && i64::from(scaled) * (blocks - 1) <= i64::from(i32::MAX))
+            .then_some(scaled as usize)
     };
     let (scaled_width, scaled_height) = (side(width)?, side(height)?);
     let fits = |length: u64| length <= MAX_ARRAY as u64;
