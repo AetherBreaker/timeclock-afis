@@ -6,11 +6,13 @@ mod common;
 use std::path::Path;
 
 use common::ScanRef;
-use common::feed::{self, Feed};
+use common::feed::{self, Feed, KeyRidge, SkeletonKey};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
 use timeclock_afis::extract::{
-    binarize, equalize, histogram, image, orientation, segmentation, smoothing, thinning,
+    SkeletonKind, binarize, equalize, histogram, image, orientation, segmentation, skeleton,
+    smoothing, thinning,
 };
+use timeclock_afis::geometry::Point;
 use timeclock_afis::grid::Grid;
 use timeclock_afis::numeric;
 
@@ -681,4 +683,183 @@ fn thinning_blank() {
             }
         }
     }
+}
+
+/// Both skeletons, `{p}thinned-skeleton` → `{p}traced-skeleton`, compared whole in the key's order. The key also converts
+/// back to a skeleton that writes it unchanged, which Task 14's filter tests start from.
+#[test]
+fn trace() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        for (prefix, kind) in [
+            ("ridges-", SkeletonKind::Ridges),
+            ("valleys-", SkeletonKind::Valleys),
+        ] {
+            let context = format!("{id} {prefix}");
+            let thinned = feed::bool_grid(&feed.value(&format!("{prefix}thinned-skeleton")));
+            let expected = feed::skeleton_key(&feed.value(&format!("{prefix}traced-skeleton")));
+            let traced = skeleton::trace(&thinned, kind);
+            assert_eq!(traced.kind, kind, "{context}");
+            feed::assert_skeleton_eq(&SkeletonKey::from(&traced), &expected, &context);
+            feed::assert_skeleton_eq(
+                &SkeletonKey::from(&feed::skeleton(&expected, kind)),
+                &expected,
+                &format!("{context} round trip"),
+            );
+            checked += 1;
+        }
+    }
+    println!("{checked} skeletons traced");
+}
+
+/// Parses rows of `#` (set) and `.` into a grid.
+fn pixels(rows: &[&str]) -> Grid<bool> {
+    Grid {
+        width: rows[0].len(),
+        height: rows.len(),
+        cells: rows
+            .iter()
+            .flat_map(|row| row.bytes().map(|b| b == b'#'))
+            .collect(),
+    }
+}
+
+/// A hand-traced T. The junction pixels (row 2, x 3..=5) and the stem (x 4, rows 3 and 4) are all ends or branchings,
+/// and touch, so they form one minutia at their truncated mean (20 / 5, 13 / 5) = (4, 2), which sorts between the two
+/// arm ends. Each arm is traced from its end pixel or the junction pixel next to it, then joined to the centre.
+#[test]
+fn trace_synthetic() {
+    let thinned = pixels(&[
+        ".........",
+        ".........",
+        ".#######.",
+        "....#....",
+        "....#....",
+        ".........",
+    ]);
+    let traced = skeleton::trace(&thinned, SkeletonKind::Valleys);
+    assert_eq!(traced.kind, SkeletonKind::Valleys);
+    let p = Point::new;
+    let expected = SkeletonKey {
+        width: 9,
+        height: 6,
+        minutiae: vec![p(1, 2), p(4, 2), p(7, 2)],
+        ridges: vec![
+            KeyRidge {
+                start: 0,
+                end: 1,
+                points: vec![p(1, 2), p(2, 2), p(3, 2), p(4, 2)],
+            },
+            KeyRidge {
+                start: 1,
+                end: 2,
+                points: vec![p(4, 2), p(5, 2), p(6, 2), p(7, 2)],
+            },
+        ],
+    };
+    assert_eq!(SkeletonKey::from(&traced), expected);
+    // Each ridge is listed at its start and, reversed, at its end, in tracing order.
+    let lists: Vec<Vec<(usize, bool)>> = traced
+        .minutiae
+        .iter()
+        .map(|m| m.ridges.iter().map(|d| (d.ridge, d.reversed)).collect())
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            vec![(0, false)],
+            vec![(0, true), (1, false)],
+            vec![(1, true)]
+        ]
+    );
+}
+
+/// A hand-traced ring on a tail. The ring's pixel (4, 2) is a branching; its first neighbour, (3, 1), leads round the
+/// ring and back to it, so the ring is one ridge from and to minutia 0, listed there forward, then reversed, then the
+/// tail is.
+#[test]
+fn trace_loop() {
+    let thinned = pixels(&["........", "..##....", ".#..###.", "..##....", "........"]);
+    let traced = skeleton::trace(&thinned, SkeletonKind::Ridges);
+    let p = Point::new;
+    let expected = SkeletonKey {
+        width: 8,
+        height: 5,
+        minutiae: vec![p(4, 2), p(6, 2)],
+        ridges: vec![
+            KeyRidge {
+                start: 0,
+                end: 0,
+                points: vec![
+                    p(4, 2),
+                    p(3, 1),
+                    p(2, 1),
+                    p(1, 2),
+                    p(2, 3),
+                    p(3, 3),
+                    p(4, 2),
+                ],
+            },
+            KeyRidge {
+                start: 0,
+                end: 1,
+                points: vec![p(4, 2), p(5, 2), p(6, 2)],
+            },
+        ],
+    };
+    assert_eq!(SkeletonKey::from(&traced), expected);
+    let lists: Vec<Vec<(usize, bool)>> = traced
+        .minutiae
+        .iter()
+        .map(|m| m.ridges.iter().map(|d| (d.ridge, d.reversed)).collect())
+        .collect();
+    assert_eq!(
+        lists,
+        [vec![(0, false), (0, true), (1, false)], vec![(1, true)]]
+    );
+}
+
+/// Blank, tiny and featureless images trace without panicking. A lone pixel has no neighbour, so it is neither an end
+/// nor a branching. A 1-wide strip is a line: its end pixels are ends, joined by one ridge. Any wider filled image is
+/// all branchings (a corner pixel still has three neighbours), all touching: one minutia at the truncated mean, no
+/// ridges.
+#[test]
+fn trace_blank() {
+    let p = |x: usize, y: usize| Point::new(x as i32, y as i32);
+    for (width, height) in [(0, 0), (1, 1), (2, 2), (3, 3), (1, 40), (40, 31)] {
+        for fill in [false, true] {
+            let context = format!("{width}x{height}, fill {fill}");
+            let traced = skeleton::trace(&Grid::new(width, height, fill), SkeletonKind::Ridges);
+            let empty = SkeletonKey {
+                width,
+                height,
+                minutiae: vec![],
+                ridges: vec![],
+            };
+            let expected = match (fill, width) {
+                (true, 1) if height > 1 => SkeletonKey {
+                    minutiae: vec![p(0, 0), p(0, height - 1)],
+                    ridges: vec![KeyRidge {
+                        start: 0,
+                        end: 1,
+                        points: (0..height).map(|y| p(0, y)).collect(),
+                    }],
+                    ..empty
+                },
+                (true, 2..) => SkeletonKey {
+                    minutiae: vec![p((width - 1) / 2, (height - 1) / 2)],
+                    ..empty
+                },
+                _ => empty,
+            };
+            assert_eq!(SkeletonKey::from(&traced), expected, "{context}");
+        }
+    }
+    let mut lone = Grid::new(5, 5, false);
+    lone[(2, 2)] = true;
+    let traced = skeleton::trace(&lone, SkeletonKind::Ridges);
+    assert!(traced.minutiae.is_empty() && traced.ridges.is_empty());
 }

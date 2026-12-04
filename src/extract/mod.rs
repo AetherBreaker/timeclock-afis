@@ -7,6 +7,7 @@ pub mod histogram;
 pub mod image;
 pub mod orientation;
 pub mod segmentation;
+pub mod skeleton;
 pub mod smoothing;
 pub mod thinning;
 

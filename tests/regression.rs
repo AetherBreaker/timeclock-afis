@@ -1,10 +1,11 @@
-//! Checks against committed, non-production fixtures recorded from Java (`tests/fixtures`).
+//! Checks against committed, non-production fixtures recorded from Java (`tests/fixtures`), and hand-derived cases.
 
 use std::cmp::Ordering;
 use std::path::Path;
 
 use serde_json::Value;
 use timeclock_afis::extract::{orientation, smoothing};
+use timeclock_afis::geometry::Point;
 use timeclock_afis::java_heap::JavaHeap;
 use timeclock_afis::numeric;
 
@@ -216,4 +217,46 @@ fn smoothing_lines_match_java() {
         assert!(!expected.is_empty(), "{name}: no buckets");
         assert_eq!(actual, expected, "{name}");
     }
+}
+
+/// Hand-derived lines. One step per pixel along the longer axis; the other axis is `i * (short / long)`
+/// rounded half up, negated when stepping backwards, so a line and its reverse can differ at exact halves.
+#[test]
+fn line_to_matches_java() {
+    let line = |from: (i32, i32), to: (i32, i32)| -> Vec<(i32, i32)> {
+        Point::new(from.0, from.1)
+            .line_to(Point::new(to.0, to.1))
+            .iter()
+            .map(|p| (p.x, p.y))
+            .collect()
+    };
+    // Zero length: the point itself.
+    assert_eq!(line((3, 4), (3, 4)), [(3, 4)]);
+    // Shallow: 0.25, 0.5 (half up to 1), 0.75, 1.
+    assert_eq!(
+        line((0, 0), (4, 1)),
+        [(0, 0), (1, 0), (2, 1), (3, 1), (4, 1)]
+    );
+    // Its reverse steps x backwards and subtracts round(i * 0.25), so the half lands at y = 0, not 1.
+    assert_eq!(
+        line((4, 1), (0, 0)),
+        [(4, 1), (3, 1), (2, 0), (1, 0), (0, 0)]
+    );
+    // Negative slope: -0.25, -0.5 (half up to 0), -0.75, -1.
+    assert_eq!(
+        line((0, 0), (4, -1)),
+        [(0, 0), (1, 0), (2, 0), (3, -1), (4, -1)]
+    );
+    // Steep: x is i / 3 rounded.
+    assert_eq!(line((0, 0), (1, 3)), [(0, 0), (0, 1), (1, 2), (1, 3)]);
+    // Steep, both negative: x = 0 - round(i * 0.5), so the half moves x at the first step.
+    assert_eq!(line((0, 0), (-1, -2)), [(0, 0), (-1, -1), (-1, -2)]);
+    // Steep, x negative: x = 0 + round(i * -0.5), so the half keeps x at the first step.
+    assert_eq!(line((0, 0), (-1, 2)), [(0, 0), (0, 1), (-1, 2)]);
+    // Diagonals.
+    assert_eq!(line((2, 2), (5, 5)), [(2, 2), (3, 3), (4, 4), (5, 5)]);
+    assert_eq!(line((0, 0), (-2, 2)), [(0, 0), (-1, 1), (-2, 2)]);
+    // Axis-aligned, backwards.
+    assert_eq!(line((0, 0), (0, -3)), [(0, 0), (0, -1), (0, -2), (0, -3)]);
+    assert_eq!(line((5, 7), (2, 7)), [(5, 7), (4, 7), (3, 7), (2, 7)]);
 }
