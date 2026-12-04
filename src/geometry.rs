@@ -23,7 +23,46 @@ impl Point {
             y: f64::from(self.y),
         }
     }
+
+    /// The pixels from `self` to `to`, both included, as Java's `IntPoint.lineTo`: one per step along the longer axis,
+    /// the other axis at `i * (short / long)` rounded half up and negated when stepping backwards. Rounding is
+    /// relative to the start, so a line and its reverse can differ where a step lands on a half.
+    pub fn line_to(self, to: Point) -> Vec<Point> {
+        let delta = to - self;
+        let x_major = delta.x.abs() >= delta.y.abs();
+        let (long, short) = if x_major {
+            (delta.x, delta.y)
+        } else {
+            (delta.y, delta.x)
+        };
+        // A zero-length line has a NaN slope, which rounds to 0 at its only step.
+        let slope = f64::from(short) / f64::from(long);
+        let step = long.signum();
+        (0..=long.abs())
+            .map(|i| {
+                let along = step * i;
+                let across = step * round_half_up(f64::from(i) * slope) as i32;
+                self + if x_major {
+                    Point::new(along, across)
+                } else {
+                    Point::new(across, along)
+                }
+            })
+            .collect()
+    }
 }
+
+/// The eight neighbour offsets in row-major (ascending [`Point`]) order, the order Java's skeleton tracing tries them in.
+pub const NEIGHBORS: [Point; 8] = [
+    Point::new(-1, -1),
+    Point::new(0, -1),
+    Point::new(1, -1),
+    Point::new(-1, 0),
+    Point::new(1, 0),
+    Point::new(-1, 1),
+    Point::new(0, 1),
+    Point::new(1, 1),
+];
 
 /// Row-major order, `y` first, as Java's `IntPoint.compareTo`.
 impl Ord for Point {
