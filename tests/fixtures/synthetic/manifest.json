@@ -1,0 +1,234 @@
+{
+  "images": [
+    {
+      "file": "ridges-0a.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-0b.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-1a.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-1b.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-2a.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-2b.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-3a.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-3b.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-4a.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-4b.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-5a.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "ridges-5b.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "white.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "black.raw.gz",
+      "width": 384,
+      "height": 290,
+      "dpi": 500
+    },
+    {
+      "file": "grey-1x1.raw.gz",
+      "width": 1,
+      "height": 1,
+      "dpi": 500
+    },
+    {
+      "file": "grey-8x8.raw.gz",
+      "width": 8,
+      "height": 8,
+      "dpi": 500
+    },
+    {
+      "file": "noise-8x8.raw.gz",
+      "width": 8,
+      "height": 8,
+      "dpi": 500,
+      "name": "noise-8x8-500dpi"
+    },
+    {
+      "file": "noise-8x8.raw.gz",
+      "width": 8,
+      "height": 8,
+      "dpi": 20000,
+      "name": "noise-8x8-20000dpi"
+    },
+    {
+      "file": "noise-40x31.raw.gz",
+      "width": 40,
+      "height": 31,
+      "dpi": 20,
+      "name": "noise-40x31-20dpi"
+    },
+    {
+      "file": "noise-40x31.raw.gz",
+      "width": 40,
+      "height": 31,
+      "dpi": 500,
+      "name": "noise-40x31-500dpi"
+    },
+    {
+      "file": "noise-40x31.raw.gz",
+      "width": 40,
+      "height": 31,
+      "dpi": 20000,
+      "name": "noise-40x31-20000dpi"
+    },
+    {
+      "file": "noise-19x40.raw.gz",
+      "width": 19,
+      "height": 40,
+      "dpi": 20000
+    },
+    {
+      "file": "noise-20x20.raw.gz",
+      "width": 20,
+      "height": 20,
+      "dpi": 20000
+    },
+    {
+      "file": "noise-25x25.raw.gz",
+      "width": 25,
+      "height": 25,
+      "dpi": 20000
+    },
+    {
+      "file": "grey-8x8-low-dpi.raw.gz",
+      "width": 8,
+      "height": 8,
+      "dpi": 19.5
+    },
+    {
+      "file": "ridges-600.raw.gz",
+      "width": 600,
+      "height": 600,
+      "dpi": 500,
+      "name": "ridges-600-500dpi"
+    },
+    {
+      "file": "ridges-600.raw.gz",
+      "width": 600,
+      "height": 600,
+      "dpi": 1000,
+      "name": "ridges-600-1000dpi"
+    },
+    {
+      "file": "ridges-600.raw.gz",
+      "width": 600,
+      "height": 600,
+      "dpi": 20000,
+      "name": "ridges-600-20000dpi"
+    },
+    {
+      "file": "thick-disc.raw.gz",
+      "width": 360,
+      "height": 360,
+      "dpi": 500
+    },
+    {
+      "file": "spiral-lattice.raw.gz",
+      "width": 420,
+      "height": 420,
+      "dpi": 500
+    },
+    {
+      "file": "strip-179475x1.raw.gz",
+      "width": 179475,
+      "height": 1,
+      "dpi": 500
+    },
+    {
+      "file": "strip-179476x1.raw.gz",
+      "width": 179476,
+      "height": 1,
+      "dpi": 500
+    },
+    {
+      "file": "strip-179480x1.raw.gz",
+      "width": 179480,
+      "height": 1,
+      "dpi": 500
+    },
+    {
+      "file": "strip-179481x1.raw.gz",
+      "width": 179481,
+      "height": 1,
+      "dpi": 500
+    },
+    {
+      "file": "strip-1x179478.raw.gz",
+      "width": 1,
+      "height": 179478,
+      "dpi": 500
+    },
+    {
+      "file": "strip-179478x64.raw.gz",
+      "width": 179478,
+      "height": 64,
+      "dpi": 500
+    },
+    {
+      "file": "strip-64x179478.raw.gz",
+      "width": 64,
+      "height": 179478,
+      "dpi": 500
+    }
+  ]
+}

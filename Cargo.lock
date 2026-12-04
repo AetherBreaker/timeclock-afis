@@ -788,6 +788,7 @@ version = "0.1.0"
 dependencies = [
  "astro-float",
  "ciborium",
+ "flate2",
  "libm",
  "pyo3",
  "serde_json",

@@ -205,7 +205,10 @@ public final class Recorder {
 
 	// ---- Production-free fixtures (write under tests/fixtures) ----
 
-	/** A synthetic image set described by synthetic/manifest.json: templates (or Java's exception), scores, minutiae. */
+	/**
+	 * A synthetic image set described by synthetic/manifest.json (file, width, height, dpi, optional name): templates (or
+	 * Java's exception), scores, minutiae.
+	 */
 	private void synthetic() throws IOException {
 		Path dir = fixtures.resolve("synthetic");
 		JsonArray images = JsonParser.parseString(Files.readString(dir.resolve("manifest.json"))).getAsJsonObject().getAsJsonArray("images");
@@ -217,7 +220,8 @@ public final class Recorder {
 			String file = image.get("file").getAsString();
 			if (!file.endsWith(".raw.gz"))
 				throw new IllegalArgumentException("synthetic images are .raw.gz: " + file);
-			String stem = file.substring(0, file.length() - ".raw.gz".length());
+			// An entry names its outputs when one file is extracted at several dpis.
+			String stem = image.has("name") ? image.get("name").getAsString() : file.substring(0, file.length() - ".raw.gz".length());
 			byte[] pixels;
 			try (var in = new GZIPInputStream(Files.newInputStream(dir.resolve(file)))) {
 				pixels = in.readAllBytes();
