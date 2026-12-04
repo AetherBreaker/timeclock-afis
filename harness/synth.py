@@ -4,8 +4,8 @@ Usage: uv run python harness/synth.py [--out DIR]   (DIR defaults to <repo>/test
 
 Writes <name>.raw.gz (8-bit grey, row-major, gzip with mtime 0) and manifest.json (each entry's file, size and dpi;
 `name` where one file is extracted at several dpis). Seeded throughout: a re-run with the numpy pinned in the dev group
-(the one that made the committed images) rewrites identical bytes. `record.py synthetic` then records Java's outputs
-for every manifest entry.
+(the one that made the committed images) rewrites identical pixels; the `.gz` bytes also depend on the zlib build.
+`record.py synthetic` then records Java's outputs for every manifest entry.
 """
 
 # Standard library imports
