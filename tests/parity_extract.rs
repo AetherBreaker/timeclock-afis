@@ -8,7 +8,9 @@ use std::path::Path;
 use common::ScanRef;
 use common::feed::{self, Feed};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
-use timeclock_afis::extract::{equalize, histogram, image, orientation, segmentation, smoothing};
+use timeclock_afis::extract::{
+    binarize, equalize, histogram, image, orientation, segmentation, smoothing,
+};
 use timeclock_afis::grid::Grid;
 use timeclock_afis::numeric;
 
@@ -489,6 +491,144 @@ fn smoothing_blank() {
                             cell.to_bits() == 0
                         }),
                         "{context}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Java binarises the parallel pass against the orthogonal one, within the block mask.
+#[test]
+fn binarize() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let parallel = feed::double_grid(&feed.value("parallel-smoothing"));
+        let orthogonal = feed::double_grid(&feed.value("orthogonal-smoothing"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_grid_eq(
+            &binarize::binarize(&parallel, &orthogonal, &mask, &blocks),
+            &feed::bool_grid(&feed.value("binarized-image")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans binarised");
+}
+
+#[test]
+fn pixel_mask() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_grid_eq(
+            &segmentation::pixel_mask(&mask, &blocks),
+            &feed::bool_grid(&feed.value("pixel-mask")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' pixel masks");
+}
+
+/// Java cleans the binarised image within the pixel mask: the vote filter's first masked use.
+#[test]
+fn cleanup() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let mut binary = feed::bool_grid(&feed.value("binarized-image"));
+        let mask = feed::bool_grid(&feed.value("pixel-mask"));
+        binarize::cleanup(&mut binary, &mask);
+        feed::assert_grid_eq(
+            &binary,
+            &feed::bool_grid(&feed.value("filtered-binary-image")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' binary images cleaned");
+}
+
+/// Java logs no key of its own for the inverted image: it is what the valley skeleton logs as its input.
+#[test]
+fn invert() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let binary = feed::bool_grid(&feed.value("filtered-binary-image"));
+        let mask = feed::bool_grid(&feed.value("pixel-mask"));
+        feed::assert_grid_eq(
+            &binarize::invert(&binary, &mask),
+            &feed::bool_grid(&feed.value("valleys-binarized-skeleton")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans inverted");
+}
+
+#[test]
+fn inner_mask() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        feed::assert_grid_eq(
+            &segmentation::inner_mask(&feed::bool_grid(&feed.value("pixel-mask"))),
+            &feed::bool_grid(&feed.value("inner-mask")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' inner masks");
+}
+
+/// Uniform images (a single pixel, and one smaller than the cleanup's vote border) pass binarisation, the masks,
+/// cleanup and inversion without panicking, with an all-background and an all-fingerprint block mask. Equal smoothing
+/// passes binarise to nothing, which cleanup keeps. A full pixel mask's inner mask is the cells at least 15 pixels
+/// from every edge (the dropped frame plus 14 of shrinking): none at 1x1, one row at 40x31.
+#[test]
+fn binarize_blank() {
+    for (width, height) in [(1, 1), (40, 31)] {
+        let blocks = Blocks::new(width, height, BLOCK_SIZE);
+        let (bw, bh) = (
+            blocks.primary.blocks.x as usize,
+            blocks.primary.blocks.y as usize,
+        );
+        let smoothed = Grid::new(width, height, 0.5);
+        for masked in [false, true] {
+            let context = format!("{width}x{height}, masked {masked}");
+            let mask = Grid::new(bw, bh, masked);
+            let pixels = segmentation::pixel_mask(&mask, &blocks);
+            assert_eq!(pixels, Grid::new(width, height, masked), "{context}");
+            let mut binary = binarize::binarize(&smoothed, &smoothed, &mask, &blocks);
+            assert_eq!(binary, Grid::new(width, height, false), "{context}");
+            binarize::cleanup(&mut binary, &pixels);
+            assert_eq!(binary, Grid::new(width, height, false), "{context}");
+            assert_eq!(binarize::invert(&binary, &pixels), pixels, "{context}");
+            let inner = segmentation::inner_mask(&pixels);
+            assert_eq!((inner.width, inner.height), (width, height), "{context}");
+            for y in 0..height {
+                for x in 0..width {
+                    let edge_distance = x.min(y).min(width - 1 - x).min(height - 1 - y);
+                    assert_eq!(
+                        inner[(x, y)],
+                        masked && edge_distance >= 15,
+                        "{context} at ({x}, {y})"
                     );
                 }
             }
