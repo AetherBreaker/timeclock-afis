@@ -14,7 +14,8 @@ class Template:
   def from_image(pixels: bytes, width: SupportsIndex, height: SupportsIndex, dpi: SupportsFloat = 500.0) -> Template:
     """Extracts a template from a grey-scale scan, as SourceAFIS for Java does, with the GIL released.
 
-    An image with no usable ridges (blank, or too small) gives a template with no minutiae, which matches nothing.
+    An image with no usable ridges (blank, or too small to hold a ridge) gives a template with no minutiae, which
+    matches nothing.
 
     Args:
       pixels: 8-bit grey pixels, row-major, one byte each: what libfprint returns.
