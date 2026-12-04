@@ -44,7 +44,7 @@ pub enum Error {
     /// Template bytes that are not a valid SourceAFIS template.
     Template(String),
     /// Pixels that do not form an image Java extracts from: an empty side, a pixel count other than width × height, or
-    /// a side that rescales to nothing at 500 dpi.
+    /// a size that rescales to one Java's pipeline throws on.
     ImageSize(String),
     /// A dpi outside Java's accepted 20 to 20,000.
     Dpi(f64),
@@ -75,7 +75,8 @@ impl Template {
     ///
     /// Fails, before any work, where Java throws: a dpi outside 20..=20000 (NaN included, which Java's range check
     /// passes but its rescaling turns into an empty image), an empty side or a pixel count other than
-    /// `width * height`, a side beyond Java's `int`, and a side that rescales to nothing.
+    /// `width * height`, a side beyond Java's `int`, and a rescaled size its pipeline throws on (see
+    /// `extract::image::scaled_size`).
     pub fn from_image(pixels: &[u8], width: u32, height: u32, dpi: f64) -> Result<Self, Error> {
         if !(20.0..=20_000.0).contains(&dpi) {
             return Err(Error::Dpi(dpi));
@@ -88,10 +89,9 @@ impl Template {
                 pixels.len()
             )));
         }
-        let scaled = |side| extract::image::scaled_size(side, dpi).is_some();
-        if !scaled(width) || !scaled(height) {
+        if extract::image::scaled_size(width, height, dpi).is_none() {
             return Err(Error::ImageSize(format!(
-                "{width}x{height} at {dpi} dpi rescales to nothing"
+                "{width}x{height} at {dpi} dpi rescales to a size Java cannot extract from"
             )));
         }
         Ok(Self {
@@ -190,6 +190,45 @@ mod tests {
                 "{width}x{height} at {dpi} dpi"
             );
         }
+    }
+
+    /// Rescaled sizes past Java's `int` limits are rejected before any work; both sides of each limit are checked on the
+    /// size alone, without extracting.
+    #[test]
+    fn from_image_rejects_sizes_java_cannot_extract() {
+        use extract::image::scaled_size;
+        for (width, height, dpi) in [
+            (1311, 1311, 20.0),
+            (179_476, 1, 500.0),
+            (1, 179_476, 500.0),
+            (179_490, 20, 500.0),
+        ] {
+            assert!(
+                matches!(
+                    Template::from_image(
+                        &vec![128; width * height],
+                        width as u32,
+                        height as u32,
+                        dpi
+                    ),
+                    Err(Error::ImageSize(_))
+                ),
+                "{width}x{height} at {dpi} dpi"
+            );
+        }
+        // 2 * width * height within `int`: the largest area is 2^30 - 1.
+        assert_eq!(scaled_size(32_767, 32_769, 500.0), Some((32_767, 32_769)));
+        assert_eq!(scaled_size(32_768, 32_768, 500.0), None);
+        assert_eq!(scaled_size(1310, 1310, 20.0), Some((32_750, 32_750)));
+        assert_eq!(scaled_size(1311, 1311, 20.0), None);
+        // Block-map bounds within `int`: a side of at most 179,475.
+        assert_eq!(scaled_size(179_475, 1, 500.0), Some((179_475, 1)));
+        assert_eq!(scaled_size(1, 179_475, 500.0), Some((1, 179_475)));
+        assert_eq!(scaled_size(179_476, 1, 500.0), None);
+        assert_eq!(scaled_size(1, 179_476, 500.0), None);
+        // The widest accepted strip extracts without panicking.
+        let strip = Template::from_image(&vec![128; 179_475], 179_475, 1, 500.0).unwrap();
+        assert!(strip.searchable.features.minutiae.is_empty());
     }
 
     /// Review Focus 1: blank scans give templates with no minutiae, which match nothing.

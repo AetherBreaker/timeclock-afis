@@ -25,7 +25,7 @@ pub enum SkeletonKind {
 }
 
 /// The features of raw 8-bit grey pixels (row-major) scanned at `dpi`. Panics where Java throws: a pixel count other
-/// than `width * height`, or a side that [`image::scaled_size`] rescales to nothing; `Template::from_image` rejects
+/// than `width * height`, or a size that [`image::scaled_size`] rejects; `Template::from_image` rejects
 /// those first.
 pub fn features(pixels: &[u8], width: usize, height: usize, dpi: f64) -> Features {
     let image = image::rescale(&image::decode(pixels, width, height), dpi);
