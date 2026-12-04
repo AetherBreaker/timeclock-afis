@@ -1,10 +1,11 @@
 """Generate the synthetic regression images: invented ridge patterns and edge cases, never biometric data.
 
-Usage: uv run --with numpy python harness/synth.py [--out DIR]   (DIR defaults to <repo>/tests/fixtures/synthetic)
+Usage: uv run python harness/synth.py [--out DIR]   (DIR defaults to <repo>/tests/fixtures/synthetic)
 
 Writes <name>.raw.gz (8-bit grey, row-major, gzip with mtime 0) and manifest.json (each entry's file, size and dpi;
-`name` where one file is extracted at several dpis). Seeded throughout: a re-run with the same numpy rewrites
-identical bytes. `record.py synthetic` then records Java's outputs for every manifest entry.
+`name` where one file is extracted at several dpis). Seeded throughout: a re-run with the numpy pinned in the dev group
+(the one that made the committed images) rewrites identical bytes. `record.py synthetic` then records Java's outputs
+for every manifest entry.
 """
 
 # Standard library imports
