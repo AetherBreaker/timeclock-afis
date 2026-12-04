@@ -1,5 +1,6 @@
 //! The input image as the extractor sees it: darkness in 0..=1, resampled to 500 dpi.
 
+use crate::extract::blocks::BLOCK_SIZE;
 use crate::grid::Grid;
 use crate::numeric::round_half_up;
 
@@ -20,23 +21,39 @@ pub fn decode(pixels: &[u8], width: usize, height: usize) -> Grid<f64> {
     }
 }
 
-/// A side of `pixels` scanned at `dpi`, rescaled to 500 dpi as Java's `(int)Math.round(..)` does: the long narrows to
-/// int with wrap-around. `None` where that is not positive: Java then fails inside its pipeline (a zero side divides
-/// by zero, a negative one is a negative array size).
-pub fn scaled_size(pixels: usize, dpi: f64) -> Option<usize> {
-    let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
-    usize::try_from(scaled).ok().filter(|&size| size > 0)
+/// The size of a `width` x `height` image scanned at `dpi` once rescaled to 500 dpi, each side as Java's
+/// `(int)Math.round(..)`: the long narrows to int with wrap-around.
+///
+/// `None` for a size Java's pipeline throws on, in 32-bit `int` arithmetic:
+/// - a side not positive: a zero side divides by zero in the block map, a negative one is a negative array size;
+/// - a side whose block-map bounds wrap (`side * ceil(side / 15)` beyond `int`, from 179,476 pixels): the first
+///   wrapped bound is negative, so the block starting there reads pixels left of (or above) the image. Where only the
+///   last bound wraps (a few sizes just past the limit) Java instead runs on with an empty last block column, which
+///   this port does not reproduce and rejects too;
+/// - `2 * width * height` beyond `int`: the pixelwise orientation field's `new double[2 * width * height]`, the largest
+///   image-sized array, wraps negative, or at a doubled area of 2^32 and more the rescaled image's own array is too
+///   short for the pixels written into it. Every other image-sized array (pixel grids, block histograms) is smaller
+///   whenever no block bound wraps.
+pub fn scaled_size(width: usize, height: usize, dpi: f64) -> Option<(usize, usize)> {
+    let side = |pixels: usize| {
+        let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
+        let blocks = (i64::from(scaled) + i64::from(BLOCK_SIZE) - 1) / i64::from(BLOCK_SIZE);
+        (scaled > 0 && i64::from(scaled) * blocks <= i64::from(i32::MAX)).then_some(scaled as usize)
+    };
+    let (width, height) = (side(width)?, side(height)?);
+    (2 * width as u64 * height as u64 <= i32::MAX as u64).then_some((width, height))
 }
 
 /// Resamples an image scanned at `dpi` to 500 dpi. Each output pixel covers a rectangle of input pixels; its value is
 /// their overlap-weighted sum times the area ratio. A size that rounds to the input's returns the input unchanged.
-/// Panics on a side [`scaled_size`] rejects.
+/// Panics on a size [`scaled_size`] rejects.
 pub fn rescale(image: &Grid<f64>, dpi: f64) -> Grid<f64> {
-    let size = |pixels: usize| {
-        scaled_size(pixels, dpi)
-            .unwrap_or_else(|| panic!("{pixels} pixels at {dpi} dpi rescale to nothing"))
-    };
-    let (width, height) = (size(image.width), size(image.height));
+    let (width, height) = scaled_size(image.width, image.height, dpi).unwrap_or_else(|| {
+        panic!(
+            "{}x{} at {dpi} dpi rescales to a size Java cannot extract from",
+            image.width, image.height
+        )
+    });
     if width == image.width && height == image.height {
         return image.clone();
     }
