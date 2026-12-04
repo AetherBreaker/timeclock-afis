@@ -202,8 +202,8 @@ mod tests {
         use extract::image::scaled_size;
         for (width, height, dpi) in [
             (1311, 1311, 20.0),
-            (179_476, 1, 500.0),
-            (1, 179_476, 500.0),
+            (179_481, 1, 500.0),
+            (1, 179_481, 500.0),
             (179_490, 20, 500.0),
         ] {
             assert!(
@@ -231,13 +231,13 @@ mod tests {
         assert_eq!(scaled_size(46_341, 46_341, 1000.0), None);
         assert_eq!(scaled_size(8356, 256_999, 1000.0), Some((4178, 128_500)));
         assert_eq!(scaled_size(46_340, 46_340, 1000.0), Some((23_170, 23_170)));
-        // Block-map bounds within `int`: a side of at most 179,475.
-        assert_eq!(scaled_size(179_475, 1, 500.0), Some((179_475, 1)));
-        assert_eq!(scaled_size(1, 179_475, 500.0), Some((1, 179_475)));
-        assert_eq!(scaled_size(179_476, 1, 500.0), None);
-        assert_eq!(scaled_size(1, 179_476, 500.0), None);
-        // The widest accepted strip extracts without panicking.
-        let strip = Template::from_image(&vec![128; 179_475], 179_475, 1, 500.0).unwrap();
+        // Block-map bounds before the last within `int`: a side of at most 179,480.
+        assert_eq!(scaled_size(179_480, 1, 500.0), Some((179_480, 1)));
+        assert_eq!(scaled_size(1, 179_480, 500.0), Some((1, 179_480)));
+        assert_eq!(scaled_size(179_481, 1, 500.0), None);
+        assert_eq!(scaled_size(1, 179_481, 500.0), None);
+        // The widest accepted strip, its last block bound wrapped, extracts without panicking.
+        let strip = Template::from_image(&vec![128; 179_480], 179_480, 1, 500.0).unwrap();
         assert!(strip.searchable.features.minutiae.is_empty());
     }
 
