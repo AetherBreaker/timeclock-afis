@@ -1,7 +1,8 @@
 //! Java-exact scalar maths: `Math.round`, the trigonometry SourceAFIS calls, and its angle arithmetic.
 //!
 //! HotSpot's `Math.sin`, `cos` and `pow` are intrinsics, correctly rounded on all but a few of SourceAFIS's inputs
-//! (none of which changes a result it keeps), so they are computed here at 256 bits and rounded once to f64.
+//! (listed in the regression tests; none changes a result it keeps), so they are computed here at 256 bits and rounded
+//! once to f64.
 //! `Math.atan2` is fdlibm, which `libm` reproduces. Never use the `f64` methods for these: they follow the platform
 //! libm. Arguments must be normal or zero: astro-float's `from_f64` mis-scales subnormals.
 
@@ -12,24 +13,26 @@ use astro_float::{BigFloat, Consts, RoundingMode, Sign, WORD_BIT_SIZE};
 
 use crate::geometry::Vec2;
 
-/// Working precision for sin, cos and pow; ample to make the final rounding to f64 correct.
+/// Working precision for sin, cos and pow.
 const PRECISION: usize = 256;
 
 /// No rounding at 256 bits: astro-float's correctly rounded modes retry at ever higher precision until the result is
 /// provably roundable, which never happens for a result exact at 256 bits (`pow(4.0, 0.5)` hangs). The unrounded
-/// value is within a few 256-bit ulps, far inside what the single rounding to f64 needs.
+/// value is within a few 256-bit ulps, so the single rounding to f64 is correct unless the true value is an exact f64
+/// midpoint, which pow can produce: those ulps can then tip it either way.
 const WORKING_ROUNDING: RoundingMode = RoundingMode::None;
 
 const _: () = assert!(WORD_BIT_SIZE == 64, "to_f64 reads 64-bit mantissa words");
 
 /// Java `Math.round(double)`: ties toward +∞, NaN to 0, saturating at the `i64` range.
 pub fn round_half_up(x: f64) -> i64 {
-    // floor(x + 0.5) in f64 would itself round (0.49999999999999994 + 0.5 == 1.0); x - floor(x) is exact.
+    // floor(x + 0.5) in f64 would itself round (0.49999999999999994 + 0.5 == 1.0). x - floor(x) can round too (for
+    // x = -0.1), but only above 0.5, and rounding is monotone, so the comparison is still exact.
     let floor = x.floor();
     (if x - floor >= 0.5 { floor + 1.0 } else { floor }) as i64
 }
 
-/// Java `Math.sin`, correctly rounded.
+/// The correctly rounded sine, for Java's `Math.sin`.
 pub fn sin(x: f64) -> f64 {
     if x == 0.0 {
         return x; // keeps the sign of zero
@@ -38,13 +41,14 @@ pub fn sin(x: f64) -> f64 {
     CONSTS.with_borrow_mut(|consts| to_f64(&x.sin(PRECISION, WORKING_ROUNDING, consts)))
 }
 
-/// Java `Math.cos`, correctly rounded.
+/// The correctly rounded cosine, for Java's `Math.cos`.
 pub fn cos(x: f64) -> f64 {
     let x = BigFloat::from_f64(x, PRECISION);
     CONSTS.with_borrow_mut(|consts| to_f64(&x.cos(PRECISION, WORKING_ROUNDING, consts)))
 }
 
-/// Java `Math.pow`, correctly rounded, for a positive finite base and a finite exponent (all SourceAFIS uses).
+/// The power, correctly rounded except at exact f64 midpoints (see `WORKING_ROUNDING`), for Java's `Math.pow`; for a
+/// positive finite base and a finite exponent (all SourceAFIS uses).
 pub fn pow(x: f64, y: f64) -> f64 {
     if y == 0.0 {
         return 1.0;
@@ -141,13 +145,13 @@ pub fn unit_vector(angle: f64) -> Vec2 {
     }
 }
 
-/// Angle of a vector in `[0, 2π)`.
+/// Angle of a vector in `[0, 2π]`: a tiny negative angle rounds up to exactly 2π, as in Java.
 pub fn vector_angle(vector: Vec2) -> f64 {
     let angle = atan2(vector.y, vector.x);
     if angle >= 0.0 { angle } else { angle + PI2 }
 }
 
-/// Maps a direction in `[0, 2π)` to its doubled orientation angle, folding opposite directions together.
+/// Maps a direction in `[0, 2π]` to its doubled orientation angle, folding opposite directions together.
 pub fn to_orientation(angle: f64) -> f64 {
     if angle < PI {
         2.0 * angle
@@ -203,7 +207,7 @@ pub mod f32_angle {
         if angle < PI2 { angle } else { angle - PI2 }
     }
 
-    /// `first - second`, wrapped once into `[0, 2π)`.
+    /// `first - second`, wrapped once into `[0, 2π]`: a tiny negative difference rounds up to exactly 2π, as in Java.
     pub fn difference(first: f32, second: f32) -> f32 {
         let angle = first - second;
         if angle >= 0.0 { angle } else { angle + PI2 }
