@@ -33,22 +33,12 @@ pub fn equalize(
         .collect();
     let position: Vec<f64> = (0..bins).map(|i| i as f64 / top_bin as f64).collect();
 
-    // Only corners of a foreground block get a map; the rest stay zero and are never read.
-    let foreground = |x: usize, y: usize| x < mask.width && y < mask.height && mask[(x, y)];
+    // Every corner gets a map; background blocks never read theirs.
     let mut maps = vec![0.0; corners.width * corners.height * bins];
     for (cy, row) in maps.chunks_mut(corners.width * bins).enumerate() {
         for (cx, map) in row.chunks_mut(bins).enumerate() {
-            // Below zero wraps to a huge index, which `foreground` rejects.
-            let (left, up) = (cx.wrapping_sub(1), cy.wrapping_sub(1));
-            if !(foreground(cx, cy)
-                || foreground(left, cy)
-                || foreground(cx, up)
-                || foreground(left, up))
-            {
-                continue;
-            }
             let histogram = corners.block(cx, cy);
-            // Never zero here: the corner's sum includes a foreground block's pixels.
+            // Never zero: every corner touches at least one block, and every block has at least one pixel.
             let share = 2.0 / f64::from(histogram.iter().sum::<u32>());
             let mut start = -1.0;
             for i in 0..bins {
