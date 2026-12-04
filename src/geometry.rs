@@ -122,7 +122,7 @@ pub struct Vec2 {
 }
 
 impl Vec2 {
-    /// `factor * self`, multiplying in Java's operand order.
+    /// `factor * self`.
     pub fn scale(self, factor: f64) -> Self {
         Self {
             x: factor * self.x,
