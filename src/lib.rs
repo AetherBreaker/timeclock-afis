@@ -44,7 +44,7 @@ pub enum Error {
     /// Template bytes that are not a valid SourceAFIS template.
     Template(String),
     /// Pixels that do not form an image Java extracts from: an empty side, a pixel count other than width × height, or
-    /// a size that rescales to one Java's pipeline throws on.
+    /// a size whose arrays Java cannot allocate or index, before or after rescaling.
     ImageSize(String),
     /// A dpi outside Java's accepted 20 to 20,000.
     Dpi(f64),
@@ -75,14 +75,17 @@ impl Template {
     ///
     /// Fails, before any work, where Java throws: a dpi outside 20..=20000 (NaN included, which Java's range check
     /// passes but its rescaling turns into an empty image), an empty side or a pixel count other than
-    /// `width * height`, a side beyond Java's `int`, and a rescaled size its pipeline throws on (see
-    /// `extract::image::scaled_size`).
+    /// `width * height`, a side beyond Java's `int`, and a size, before or after rescaling, whose arrays Java cannot
+    /// allocate or index (see `extract::image::scaled_size`).
     pub fn from_image(pixels: &[u8], width: u32, height: u32, dpi: f64) -> Result<Self, Error> {
         if !(20.0..=20_000.0).contains(&dpi) {
             return Err(Error::Dpi(dpi));
         }
         let (width, height) = (width as usize, height as usize);
         let int = |side: usize| i32::try_from(side).is_ok_and(|side| side > 0);
+        // Java compares the length with a wrapped `int` product, which a shorter array can match; its decoding then
+        // writes past that array, so a true product is the same failure, caught here. Lengths past HotSpot's array
+        // limit, which no Java caller can hold, are `scaled_size`'s.
         if !int(width) || !int(height) || width.checked_mul(height) != Some(pixels.len()) {
             return Err(Error::ImageSize(format!(
                 "{} pixels for {width}x{height}",
@@ -91,7 +94,7 @@ impl Template {
         }
         if extract::image::scaled_size(width, height, dpi).is_none() {
             return Err(Error::ImageSize(format!(
-                "{width}x{height} at {dpi} dpi rescales to a size Java cannot extract from"
+                "{width}x{height} at {dpi} dpi is a size Java cannot extract from"
             )));
         }
         Ok(Self {
@@ -216,11 +219,18 @@ mod tests {
                 "{width}x{height} at {dpi} dpi"
             );
         }
-        // 2 * width * height within `int`: the largest area is 2^30 - 1.
-        assert_eq!(scaled_size(32_767, 32_769, 500.0), Some((32_767, 32_769)));
-        assert_eq!(scaled_size(32_768, 32_768, 500.0), None);
+        // The orientation field's 2 * width * height doubles within HotSpot's limit: a scaled area of at most 2^30 - 2,
+        // whose factorisations all need a side past the block-map limit, so the closest accepted area is 2^30 - 4.
+        assert_eq!(scaled_size(32_766, 32_770, 500.0), Some((32_766, 32_770)));
+        assert_eq!(scaled_size(32_767, 32_769, 500.0), None);
         assert_eq!(scaled_size(1310, 1310, 20.0), Some((32_750, 32_750)));
         assert_eq!(scaled_size(1311, 1311, 20.0), None);
+        // The input's width * height within HotSpot's limit, where the rescaled size alone would pass: 2^31 - 2 pixels
+        // (an exact factorisation) is rejected, 2^31 - 4 accepted (2^31 - 3 needs a side past the block-map limit).
+        assert_eq!(scaled_size(42_966, 49_981, 1000.0), None);
+        assert_eq!(scaled_size(46_341, 46_341, 1000.0), None);
+        assert_eq!(scaled_size(8356, 256_999, 1000.0), Some((4178, 128_500)));
+        assert_eq!(scaled_size(46_340, 46_340, 1000.0), Some((23_170, 23_170)));
         // Block-map bounds within `int`: a side of at most 179,475.
         assert_eq!(scaled_size(179_475, 1, 500.0), Some((179_475, 1)));
         assert_eq!(scaled_size(1, 179_475, 500.0), Some((1, 179_475)));
