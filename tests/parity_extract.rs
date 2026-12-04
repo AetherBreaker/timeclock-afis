@@ -8,7 +8,7 @@ use std::path::Path;
 use common::ScanRef;
 use common::feed::{self, Feed};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
-use timeclock_afis::extract::image;
+use timeclock_afis::extract::{histogram, image, segmentation};
 use timeclock_afis::grid::Grid;
 
 /// The dpi the recorder gives every production scan.
@@ -106,4 +106,121 @@ fn blocks() {
         checked += 1;
     }
     println!("{checked} dev scans' block maps");
+}
+
+#[test]
+fn histogram() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let scaled = feed::double_grid(&feed.value("scaled-image"));
+        feed::assert_histograms(
+            &histogram::local(&blocks, &scaled),
+            &feed::histograms(&feed.value("histogram")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' histograms");
+}
+
+#[test]
+fn smoothed_histogram() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let local = feed::histograms(&feed.value("histogram"));
+        feed::assert_histograms(
+            &histogram::smooth(&blocks, &local),
+            &feed::histograms(&feed.value("smoothed-histogram")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans' smoothed histograms");
+}
+
+/// Each step from Java's recorded inputs for it, so a failure names the step; then the whole chain from the
+/// (unsmoothed) histogram, as the extractor runs it.
+#[test]
+fn segmentation_steps() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let local = feed::histograms(&feed.value("histogram"));
+        let contrast = feed::double_grid(&feed.value("contrast"));
+        let absolute = feed::bool_grid(&feed.value("absolute-contrast-mask"));
+        let relative = feed::bool_grid(&feed.value("relative-contrast-mask"));
+        let combined = feed::bool_grid(&feed.value("combined-mask"));
+        let filtered = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_grid_bits(
+            &segmentation::contrast(&local),
+            &contrast,
+            &format!("{id} contrast"),
+        );
+        feed::assert_grid_eq(
+            &segmentation::absolute_mask(&contrast),
+            &absolute,
+            &format!("{id} absolute-contrast-mask"),
+        );
+        feed::assert_grid_eq(
+            &segmentation::relative_mask(&contrast, &blocks),
+            &relative,
+            &format!("{id} relative-contrast-mask"),
+        );
+        feed::assert_grid_eq(
+            &segmentation::combine(absolute, &relative),
+            &combined,
+            &format!("{id} combined-mask"),
+        );
+        feed::assert_grid_eq(
+            &segmentation::filter(combined),
+            &filtered,
+            &format!("{id} filtered-mask"),
+        );
+        feed::assert_grid_eq(
+            &segmentation::block_mask(&blocks, &local),
+            &filtered,
+            &format!("{id} block_mask"),
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans segmented");
+}
+
+/// The relative mask averages the top contrasts as Java's `DoubleStream.average()` does, with compensated summation.
+/// The 49 considered contrasts (10x10 blocks of 225 pixels: round(100 * 0.49)) were found by a seeded search in jshell
+/// on `eclipse-temurin:21`; the probe cell sits on the limit a plain sum gives, a few ulps below Java's, so Java masks
+/// it and a plain sum would not.
+#[test]
+fn relative_mask_compensated_average() {
+    let levels = [
+        60, 60, 61, 62, 67, 75, 84, 84, 95, 97, 97, 98, 100, 101, 103, 105, 105, 111, 114, 116,
+        117, 127, 130, 131, 132, 132, 135, 142, 143, 143, 144, 155, 155, 160, 162, 165, 167, 168,
+        169, 174, 175, 178, 182, 188, 192, 193, 193, 193, 199,
+    ];
+    let mut cells: Vec<f64> = levels
+        .iter()
+        .map(|&level| f64::from(level) * (1.0 / 255.0))
+        .collect();
+    cells.push(f64::from_bits(0x3fc6_6d4f_6d19_ed63));
+    cells.resize(100, 0.0);
+    let contrast = Grid {
+        width: 10,
+        height: 10,
+        cells,
+    };
+    let mask = segmentation::relative_mask(&contrast, &Blocks::new(150, 150, BLOCK_SIZE));
+    let mut expected = vec![false; 49];
+    expected.resize(100, true);
+    assert_eq!(mask.cells, expected);
 }
