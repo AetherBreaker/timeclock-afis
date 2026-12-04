@@ -8,7 +8,7 @@ use std::path::Path;
 use common::ScanRef;
 use common::feed::{self, Feed};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
-use timeclock_afis::extract::{equalize, histogram, image, orientation, segmentation};
+use timeclock_afis::extract::{equalize, histogram, image, orientation, segmentation, smoothing};
 use timeclock_afis::grid::Grid;
 use timeclock_afis::numeric;
 
@@ -336,8 +336,29 @@ fn smoothed_orientation() {
     println!("{checked} dev scans' smoothed orientations");
 }
 
-/// The whole chain from the equalised image. Java logs no angle key, so the expected angles are Java's last step
-/// applied here to its `smoothed-orientation`: the vector's angle in masked blocks, 0 elsewhere.
+/// Java's block angles. It logs no angle key, so these are its last orientation step applied here to its
+/// `smoothed-orientation`: the vector's angle in masked blocks, 0 elsewhere.
+fn java_angles(feed: &Feed, mask: &Grid<bool>) -> Grid<f64> {
+    let smoothed = feed::vector_grid(&feed.value("smoothed-orientation"));
+    Grid {
+        width: smoothed.width,
+        height: smoothed.height,
+        cells: smoothed
+            .cells
+            .iter()
+            .zip(&mask.cells)
+            .map(|(&vector, &masked)| {
+                if masked {
+                    numeric::vector_angle(vector)
+                } else {
+                    0.0
+                }
+            })
+            .collect(),
+    }
+}
+
+/// The whole chain from the equalised image, against [`java_angles`].
 #[test]
 fn orientation_angles() {
     let Some(data) = common::data_dir() else {
@@ -348,26 +369,9 @@ fn orientation_angles() {
         let blocks = feed::blocks(&feed.value("blocks"));
         let equalized = feed::double_grid(&feed.value("equalized-image"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        let smoothed = feed::vector_grid(&feed.value("smoothed-orientation"));
-        let expected = Grid {
-            width: smoothed.width,
-            height: smoothed.height,
-            cells: smoothed
-                .cells
-                .iter()
-                .zip(&mask.cells)
-                .map(|(&vector, &masked)| {
-                    if masked {
-                        numeric::vector_angle(vector)
-                    } else {
-                        0.0
-                    }
-                })
-                .collect(),
-        };
         feed::assert_grid_bits(
             &orientation::compute(&equalized, &mask, &blocks),
-            &expected,
+            &java_angles(&feed, &mask),
             &id,
         );
         checked += 1;
@@ -396,6 +400,97 @@ fn orientation_blank() {
                     angles.cells.iter().all(|&angle| angle.to_bits() == 0),
                     "{context}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_smoothing() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let equalized = feed::double_grid(&feed.value("equalized-image"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_grid_bits(
+            &smoothing::parallel(&equalized, &java_angles(&feed, &mask), &mask, &blocks),
+            &feed::double_grid(&feed.value("parallel-smoothing")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans smoothed along ridges");
+}
+
+/// From Java's `parallel-smoothing`, then the whole chain from the equalised image through the port's own block
+/// angles, which pins those angles (and their bucket at the `+ 2π` wrap) end to end.
+#[test]
+fn orthogonal_smoothing() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let equalized = feed::double_grid(&feed.value("equalized-image"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        let parallel = feed::double_grid(&feed.value("parallel-smoothing"));
+        let expected = feed::double_grid(&feed.value("orthogonal-smoothing"));
+        feed::assert_grid_bits(
+            &smoothing::orthogonal(&parallel, &java_angles(&feed, &mask), &mask, &blocks),
+            &expected,
+            &format!("{id} from Java's inputs"),
+        );
+        let angles = orientation::compute(&equalized, &mask, &blocks);
+        let chained = smoothing::parallel(&equalized, &angles, &mask, &blocks);
+        feed::assert_grid_bits(&chained, &parallel, &format!("{id} chained parallel"));
+        feed::assert_grid_bits(
+            &smoothing::orthogonal(&chained, &angles, &mask, &blocks),
+            &expected,
+            &format!("{id} chained"),
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans smoothed across ridges");
+}
+
+/// Uniform images (black, grey, white; a single pixel) smooth without panicking: an all-background mask leaves every
+/// pixel 0, and with every block forced into the mask each pixel is a mean of at most a line's worth of the level
+/// (fewer near the edges, where Java still divides by the whole line's length).
+#[test]
+fn smoothing_blank() {
+    for (width, height) in [(1, 1), (40, 31)] {
+        for level in [-1.0, 0.0, 1.0] {
+            let image = Grid::new(width, height, level);
+            let blocks = Blocks::new(width, height, BLOCK_SIZE);
+            let (bw, bh) = (
+                blocks.primary.blocks.x as usize,
+                blocks.primary.blocks.y as usize,
+            );
+            let angles = Grid::new(bw, bh, 0.0);
+            for masked in [false, true] {
+                let mask = Grid::new(bw, bh, masked);
+                let parallel = smoothing::parallel(&image, &angles, &mask, &blocks);
+                let orthogonal = smoothing::orthogonal(&parallel, &angles, &mask, &blocks);
+                let context = format!("{width}x{height} at {level}, masked {masked}");
+                for smoothed in [&parallel, &orthogonal] {
+                    assert_eq!(
+                        (smoothed.width, smoothed.height),
+                        (width, height),
+                        "{context}"
+                    );
+                    assert!(
+                        smoothed.cells.iter().all(|&cell| if masked {
+                            cell.abs() <= level.abs() * (1.0 + 1e-15)
+                        } else {
+                            cell.to_bits() == 0
+                        }),
+                        "{context}"
+                    );
+                }
             }
         }
     }
