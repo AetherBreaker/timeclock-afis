@@ -8,7 +8,7 @@ use std::path::Path;
 use common::ScanRef;
 use common::feed::{self, Feed};
 use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
-use timeclock_afis::extract::{histogram, image, segmentation};
+use timeclock_afis::extract::{equalize, histogram, image, segmentation};
 use timeclock_afis::grid::Grid;
 
 /// The dpi the recorder gives every production scan.
@@ -223,4 +223,55 @@ fn relative_mask_compensated_average() {
     let mut expected = vec![false; 49];
     expected.resize(100, true);
     assert_eq!(mask.cells, expected);
+}
+
+/// Java's extractor equalises with the smoothed (block-corner) histograms and the final block mask.
+#[test]
+fn equalize() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let blocks = feed::blocks(&feed.value("blocks"));
+        let scaled = feed::double_grid(&feed.value("scaled-image"));
+        let corners = feed::histograms(&feed.value("smoothed-histogram"));
+        let mask = feed::bool_grid(&feed.value("filtered-mask"));
+        feed::assert_grid_bits(
+            &equalize::equalize(&blocks, &scaled, &corners, &mask),
+            &feed::double_grid(&feed.value("equalized-image")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans equalised");
+}
+
+/// Blank scans (all black, mid grey, all white, and a single pixel): the chain from the image masks every block, so
+/// every pixel is -1.0; forcing every block into the mask still gives finite values in range, every corner histogram
+/// being non-empty.
+#[test]
+fn equalize_blank() {
+    for (width, height) in [(1, 1), (40, 31)] {
+        for level in [0.0, 0.5, 1.0] {
+            let image = Grid::new(width, height, level);
+            let blocks = Blocks::new(width, height, BLOCK_SIZE);
+            let local = histogram::local(&blocks, &image);
+            let corners = histogram::smooth(&blocks, &local);
+            let mask = segmentation::block_mask(&blocks, &local);
+            let context = format!("{width}x{height} at {level}");
+            assert!(mask.cells.iter().all(|&block| !block), "{context}: masked");
+            let equalized = equalize::equalize(&blocks, &image, &corners, &mask);
+            assert!(
+                equalized.cells.iter().all(|&cell| cell == -1.0),
+                "{context}"
+            );
+            let everything = Grid::new(mask.width, mask.height, true);
+            let forced = equalize::equalize(&blocks, &image, &corners, &everything);
+            assert!(
+                forced.cells.iter().all(|cell| (-1.0..=1.0).contains(cell)),
+                "{context}: forced"
+            );
+        }
+    }
 }
