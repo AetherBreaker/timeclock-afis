@@ -45,3 +45,7 @@
 [[test]]
   name              = "parity_matcher"
   required-features = ["stages"]
+
+[[test]]
+  name              = "parity_extract"
+  required-features = ["stages"]

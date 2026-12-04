@@ -1,0 +1,109 @@
+//! Extractor stages against Java's dev-scan feeds: each test feeds a stage Java's recorded inputs and compares its
+//! output with the stage's recorded key.
+
+mod common;
+
+use std::path::Path;
+
+use common::ScanRef;
+use common::feed::{self, Feed};
+use timeclock_afis::extract::blocks::{BLOCK_SIZE, Blocks};
+use timeclock_afis::extract::image;
+use timeclock_afis::grid::Grid;
+
+/// The dpi the recorder gives every production scan.
+const SCAN_DPI: f64 = 512.0;
+
+/// Each dev scan's id and Java feed, in `dev.txt` order.
+fn dev_feeds(data: &Path) -> impl Iterator<Item = (String, Feed)> {
+    let ids = common::ids("dev.txt");
+    assert!(!ids.is_empty(), "dev.txt is empty");
+    let feeds = data.join("java/feeds");
+    ids.into_iter().map(move |id| {
+        let feed = Feed::open(feeds.join(format!("{id}.zip")));
+        (id, feed)
+    })
+}
+
+#[test]
+fn decode() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let scans: Vec<ScanRef> = common::scans();
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let scan = scans
+            .iter()
+            .find(|scan| scan.id == id)
+            .unwrap_or_else(|| panic!("dev scan {id} not in index.tsv"));
+        let decoded = image::decode(&scan.pixels(), scan.width, scan.height);
+        feed::assert_grid_bits(
+            &decoded,
+            &feed::double_grid(&feed.value("decoded-image")),
+            &id,
+        );
+        checked += 1;
+    }
+    println!("{checked} dev scans decoded");
+}
+
+#[test]
+fn rescale() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let decoded = feed::double_grid(&feed.value("decoded-image"));
+        let expected = feed::double_grid(&feed.value("scaled-image"));
+        // Rescaling from 512 dpi changes the size, so this exercises the resampling, not the identity path.
+        assert_ne!(
+            (decoded.width, decoded.height),
+            (expected.width, expected.height),
+            "{id}: not rescaled"
+        );
+        feed::assert_grid_bits(&image::rescale(&decoded, SCAN_DPI), &expected, &id);
+        checked += 1;
+    }
+    println!("{checked} dev scans rescaled");
+}
+
+/// Hand-derived cases: 500 dpi is the identity, and 250 dpi doubles each side, every output pixel covering a quarter of
+/// one input pixel, so the area average returns that pixel's value (exactly, the weights being powers of two).
+#[test]
+fn rescale_synthetic() {
+    let image = Grid {
+        width: 2,
+        height: 1,
+        cells: vec![0.3, 0.7],
+    };
+    assert_eq!(image::rescale(&image, 500.0), image);
+    let doubled = image::rescale(&image, 250.0);
+    assert_eq!((doubled.width, doubled.height), (4, 2));
+    let bits: Vec<u64> = doubled.cells.iter().map(|cell| cell.to_bits()).collect();
+    let expected: Vec<u64> = [0.3, 0.3, 0.7, 0.7, 0.3, 0.3, 0.7, 0.7]
+        .iter()
+        .map(|cell: &f64| cell.to_bits())
+        .collect();
+    assert_eq!(bits, expected);
+    // Halving averages each 2x1 run: (0.3 + 0.7) * 0.5, with the input's single row widened to round(0.5) = 1.
+    let halved = image::rescale(&image, 1000.0);
+    assert_eq!((halved.width, halved.height), (1, 1));
+    assert_eq!(halved.cells[0].to_bits(), ((0.3 + 0.7) * 0.5f64).to_bits());
+}
+
+#[test]
+fn blocks() {
+    let Some(data) = common::data_dir() else {
+        return;
+    };
+    let mut checked = 0;
+    for (id, feed) in dev_feeds(&data) {
+        let scaled = feed::double_grid(&feed.value("scaled-image"));
+        let blocks = Blocks::new(scaled.width, scaled.height, BLOCK_SIZE);
+        assert_eq!(blocks, feed::blocks(&feed.value("blocks")), "{id}");
+        checked += 1;
+    }
+    println!("{checked} dev scans' block maps");
+}

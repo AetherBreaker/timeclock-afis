@@ -6,7 +6,9 @@ use std::io::Read;
 use std::path::Path;
 
 use ciborium::Value;
+use timeclock_afis::extract::blocks::{BlockGrid, Blocks};
 use timeclock_afis::geometry::Point;
+use timeclock_afis::grid::Grid;
 use timeclock_afis::matcher::{Edge, Pair, Probe, ScoreDetail};
 use timeclock_afis::template::edges::{EdgeShape, NeighborEdge};
 use timeclock_afis::template::{Features, Kind, Minutia};
@@ -358,4 +360,75 @@ pub fn score_bits(score: &ScoreDetail) -> Vec<(&'static str, u64)> {
         ("totalScore", score.total_score.to_bits()),
         ("shapedScore", score.shaped_score.to_bits()),
     ]
+}
+
+// Extractor keys.
+
+/// A `DoubleMatrix` key (`decoded-image`, `scaled-image`, ...).
+pub fn double_grid(value: &Value) -> Grid<f64> {
+    Grid {
+        width: index(field(value, "width")),
+        height: index(field(value, "height")),
+        cells: array(field(value, "cells")).iter().map(double).collect(),
+    }
+}
+
+/// Asserts two grids have the same size and bit-identical cells, naming the first differing cell rather than dumping
+/// both grids.
+pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str) {
+    assert_eq!(
+        (actual.width, actual.height),
+        (expected.width, expected.height),
+        "{context}: size"
+    );
+    assert_eq!(
+        actual.cells.len(),
+        actual.width * actual.height,
+        "{context}: cell count"
+    );
+    assert_eq!(
+        expected.cells.len(),
+        expected.width * expected.height,
+        "{context}: expected cell count"
+    );
+    let differing: Vec<usize> = (0..actual.cells.len())
+        .filter(|&i| actual.cells[i].to_bits() != expected.cells[i].to_bits())
+        .collect();
+    if let Some(&at) = differing.first() {
+        panic!(
+            "{context}: {} cells differ, first at ({}, {}): {:e} vs Java {:e}",
+            differing.len(),
+            at % actual.width,
+            at / actual.width,
+            actual.cells[at],
+            expected.cells[at]
+        );
+    }
+}
+
+fn point(value: &Value) -> Point {
+    Point::new(int(field(value, "x")), int(field(value, "y")))
+}
+
+fn block_grid(value: &Value) -> BlockGrid {
+    let grid = BlockGrid {
+        blocks: point(field(value, "blocks")),
+        x: array(field(value, "x")).iter().map(int).collect(),
+        y: array(field(value, "y")).iter().map(int).collect(),
+    };
+    // Java logs the corner count too; it is always one more block per axis.
+    assert_eq!(
+        point(field(value, "corners")),
+        grid.blocks + Point::new(1, 1)
+    );
+    grid
+}
+
+/// The `blocks` key.
+pub fn blocks(value: &Value) -> Blocks {
+    Blocks {
+        pixels: point(field(value, "pixels")),
+        primary: block_grid(field(value, "primary")),
+        secondary: block_grid(field(value, "secondary")),
+    }
 }
