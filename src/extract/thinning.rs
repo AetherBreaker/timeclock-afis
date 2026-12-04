@@ -18,7 +18,7 @@ const RING: [(isize, isize); 8] = [
 ];
 
 /// The skeleton of `binary`: the pixels each pass found it could not remove. The one-pixel frame is dropped first, so
-/// every examined pixel and every neighbour's neighbour is inside the image.
+/// the neighbours of every examined pixel, and every set neighbour's neighbours, are inside the image.
 pub fn thin(binary: &Grid<bool>) -> Grid<bool> {
     let (width, height) = (binary.width, binary.height);
     let mut remaining = Grid::new(width, height, false);

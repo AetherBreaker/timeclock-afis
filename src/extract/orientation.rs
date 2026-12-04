@@ -151,8 +151,8 @@ pub fn smooth(sums: &Grid<Vec2>, mask: &Grid<bool>) -> Grid<Vec2> {
     smoothed
 }
 
-/// Each block's orientation as a doubled angle in `[0, 2π)`. Unmasked blocks smooth to (+0, +0), whose angle is the
-/// 0 Java gives them.
+/// Each block's orientation as a doubled angle in `[0, 2π]` (exactly 2π where [`numeric::vector_angle`] rounds up).
+/// Unmasked blocks smooth to (+0, +0), whose angle is the 0 Java gives them.
 pub fn compute(image: &Grid<f64>, mask: &Grid<bool>, blocks: &Blocks) -> Grid<f64> {
     let smoothed = smooth(
         &self::blocks(&pixelwise(image, mask, blocks), mask, blocks),

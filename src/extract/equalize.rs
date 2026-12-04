@@ -38,7 +38,9 @@ pub fn equalize(
     for (cy, row) in maps.chunks_mut(corners.width * bins).enumerate() {
         for (cx, map) in row.chunks_mut(bins).enumerate() {
             let histogram = corners.block(cx, cy);
-            // Never zero: every corner touches at least one block, and every block has at least one pixel.
+            // Zero only at a corner touching nothing but empty blocks: the last corner column (or row) when that side's
+            // last block bound wraps (see `image::scaled_size`). Its share is then infinite and its map NaN, as in
+            // Java, and only those empty blocks read it.
             let share = 2.0 / f64::from(histogram.iter().sum::<u32>());
             let mut start = -1.0;
             for i in 0..bins {
