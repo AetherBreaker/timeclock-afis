@@ -24,25 +24,31 @@ pub fn decode(pixels: &[u8], width: usize, height: usize) -> Grid<f64> {
 /// The size of a `width` x `height` image scanned at `dpi` once rescaled to 500 dpi, each side as Java's
 /// `(int)Math.round(..)`: the long narrows to int with wrap-around.
 ///
-/// `None` for a size Java's pipeline throws on, in 32-bit `int` arithmetic:
-/// - a side not positive: a zero side divides by zero in the block map, a negative one is a negative array size;
-/// - a side whose block-map bounds wrap (`side * ceil(side / 15)` beyond `int`, from 179,476 pixels): the first
+/// `None` for a size Java's pipeline throws on whatever its heap:
+/// - a scaled side not positive: a zero side divides by zero in the block map, a negative one is a negative array size;
+/// - a scaled side whose block-map bounds wrap (`side * ceil(side / 15)` beyond `int`, from 179,476 pixels): the first
 ///   wrapped bound is negative, so the block starting there reads pixels left of (or above) the image. Where only the
 ///   last bound wraps (a few sizes just past the limit) Java instead runs on with an empty last block column, which
 ///   this port does not reproduce and rejects too;
-/// - `2 * width * height` beyond `int`: the pixelwise orientation field's `new double[2 * width * height]`, the largest
-///   image-sized array, wraps negative, or at a doubled area of 2^32 and more the rescaled image's own array is too
-///   short for the pixels written into it. Every other image-sized array (pixel grids, block histograms) is smaller
-///   whenever no block bound wraps.
+/// - an image-sized array longer than [`MAX_ARRAY`]. The longest are the input's `byte[]` and decoded `double[]`
+///   (`width * height`) and the pixelwise orientation field (`2 * scaled width * scaled height` doubles), which also
+///   covers every rescaled grid. The block histograms stay far below the limit while no block bound wraps.
 pub fn scaled_size(width: usize, height: usize, dpi: f64) -> Option<(usize, usize)> {
     let side = |pixels: usize| {
         let scaled = round_half_up(500.0 / dpi * pixels as f64) as i32;
         let blocks = (i64::from(scaled) + i64::from(BLOCK_SIZE) - 1) / i64::from(BLOCK_SIZE);
         (scaled > 0 && i64::from(scaled) * blocks <= i64::from(i32::MAX)).then_some(scaled as usize)
     };
-    let (width, height) = (side(width)?, side(height)?);
-    (2 * width as u64 * height as u64 <= i32::MAX as u64).then_some((width, height))
+    let (scaled_width, scaled_height) = (side(width)?, side(height)?);
+    let fits = |length: u64| length <= MAX_ARRAY as u64;
+    (fits(width as u64 * height as u64) && fits(2 * scaled_width as u64 * scaled_height as u64))
+        .then_some((scaled_width, scaled_height))
 }
+
+/// The longest array HotSpot allocates: two below `int`'s maximum. Longer ones throw "Requested array size exceeds VM
+/// limit" whatever the heap, as does any length whose `int` product wrapped (negative, or too short for what is
+/// written into it).
+pub const MAX_ARRAY: usize = i32::MAX as usize - 2;
 
 /// Resamples an image scanned at `dpi` to 500 dpi. Each output pixel covers a rectangle of input pixels; its value is
 /// their overlap-weighted sum times the area ratio. A size that rounds to the input's returns the input unchanged.
@@ -50,7 +56,7 @@ pub fn scaled_size(width: usize, height: usize, dpi: f64) -> Option<(usize, usiz
 pub fn rescale(image: &Grid<f64>, dpi: f64) -> Grid<f64> {
     let (width, height) = scaled_size(image.width, image.height, dpi).unwrap_or_else(|| {
         panic!(
-            "{}x{} at {dpi} dpi rescales to a size Java cannot extract from",
+            "{}x{} at {dpi} dpi is a size Java cannot extract from",
             image.width, image.height
         )
     });
