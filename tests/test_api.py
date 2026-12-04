@@ -1,0 +1,187 @@
+# Standard library imports
+import gzip
+import json
+import math
+import struct
+import threading
+from functools import cache
+from importlib.metadata import version
+from pathlib import Path
+
+# Third party imports
+import pytest
+
+# First party imports
+from timeclock_afis import Matcher, Template
+
+SYNTHETIC = Path(__file__).parent / "fixtures" / "synthetic"
+MAX_POSITION = 10_000
+DEFAULT_DPI = 500.0
+
+
+def cbor_text(text: str) -> bytes:
+  return bytes([0x60 | len(text)]) + text.encode()
+
+
+# The version is the map's first value, right after the 0xbf head and the "version" key.
+VERSION_AT = 1 + len(cbor_text("version"))
+OUR_VERSION = cbor_text(f"{version('timeclock-afis')}-timeclock-afis")
+JAVA_VERSION = cbor_text("3.18.1-java")
+
+
+@cache
+def synthetic() -> list[tuple[str, bytes, int, int, float]]:
+  manifest = json.loads((SYNTHETIC / "manifest.json").read_text())
+  return [
+    (
+      image.get("name", image["file"].removesuffix(".raw.gz")),
+      gzip.decompress((SYNTHETIC / image["file"]).read_bytes()),
+      image["width"],
+      image["height"],
+      float(image["dpi"]),
+    )
+    for image in manifest["images"]
+  ]
+
+
+@cache
+def templates() -> dict[str, Template]:
+  return {
+    name: Template.from_image(pixels, width, height, dpi)
+    for name, pixels, width, height, dpi in synthetic()
+    if not (SYNTHETIC / "templates" / f"{name}.error").exists()
+  }
+
+
+def java_template(name: str) -> bytes:
+  return (SYNTHETIC / "templates" / f"{name}.cbor").read_bytes()
+
+
+def ridges() -> list[Template]:
+  return [template for name, template in templates().items() if name.startswith("ridges-") and name[-1] in "ab"]
+
+
+def test_round_trip() -> None:
+  loaded, unloadable = 0, 0
+  for name, _, width, height, _ in synthetic():
+    if name not in templates():
+      continue
+    data = templates()[name].to_bytes()
+    java = java_template(name)
+    # Differs from Java's bytes only in the version.
+    assert data[VERSION_AT : VERSION_AT + len(OUR_VERSION)] == OUR_VERSION, name
+    assert data[:VERSION_AT] + JAVA_VERSION + data[VERSION_AT + len(OUR_VERSION) :] == java, name
+    try:
+      reloaded = Template.from_bytes(data)
+    except ValueError as error:
+      # Java's loader rejects minutia positions past MAX_POSITION, so a template extracted from a longer side may not
+      # read back, in Java or here.
+      assert max(width, height) > MAX_POSITION, f"{name}: {error}"
+      assert "minutia position out of range" in str(error), name
+      with pytest.raises(ValueError, match="minutia position out of range"):
+        Template.from_bytes(java)
+      unloadable += 1
+      continue
+    assert reloaded.to_bytes() == data, name
+    assert Template.from_bytes(java).to_bytes() == data, name
+    loaded += 1
+  assert loaded > 0
+  assert unloadable > 0
+  probe, candidate = templates()["ridges-0a"], templates()["ridges-0b"]
+  score = Matcher(probe).match(candidate)
+  assert score > 0
+  assert Matcher(Template.from_bytes(probe.to_bytes())).match(Template.from_bytes(candidate.to_bytes())) == score
+
+
+def test_blank_image_matches_nothing() -> None:
+  blank = Template.from_image(b"\xff" * (384 * 290), 384, 290, 512.0)
+  synthetic_template = templates()["ridges-0a"]
+  assert Matcher(blank).match(blank) == 0.0
+  assert Matcher(blank).match(synthetic_template) == 0.0
+  assert Matcher(synthetic_template).match(blank) == 0.0
+
+
+def test_default_dpi_is_500() -> None:
+  name, pixels, width, height, dpi = synthetic()[0]
+  assert dpi == DEFAULT_DPI
+  assert Template.from_image(pixels, width, height).to_bytes() == templates()[name].to_bytes()
+
+
+@pytest.mark.parametrize("dpi", [19.9, 20000.1, -500.0, 0.0, math.nan, math.inf, -math.inf, 10**400, -(10**400)])
+def test_rejects_bad_dpi(dpi: float) -> None:
+  with pytest.raises(ValueError, match="dpi"):
+    Template.from_image(b"\x80" * 64, 8, 8, dpi)
+
+
+@pytest.mark.parametrize(
+  ("length", "width", "height"),
+  [
+    (63, 8, 8),
+    (65, 8, 8),
+    (0, 0, 0),
+    (0, 0, 8),
+    (8, -1, -8),
+    (8, 8, -1),
+    (0, 2**32, 0),
+    (8, 2**32 + 8, 1),
+    (8, 1, 2**64 + 8),
+    (8, -(2**70), 8),
+  ],
+)
+def test_rejects_bad_size(length: int, width: int, height: int) -> None:
+  with pytest.raises(ValueError, match="image size"):
+    Template.from_image(b"\x80" * length, width, height)
+
+
+def test_rejects_wrong_argument_types() -> None:
+  with pytest.raises(TypeError):
+    Template.from_image(b"\x80" * 64, 8.0, 8)  # pyright: ignore[reportArgumentType]
+  with pytest.raises(TypeError):
+    Template.from_image("x" * 64, 8, 8)  # pyright: ignore[reportArgumentType]
+  with pytest.raises(TypeError):
+    Matcher(b"")  # pyright: ignore[reportArgumentType]
+
+
+def test_from_bytes_rejects_garbage() -> None:
+  valid = templates()["ridges-0a"].to_bytes()
+  for data in [b"", b"FP3\x00", b"\x00" * 64, valid[: len(valid) // 2], valid[:-1]]:
+    with pytest.raises(ValueError, match="not a valid SourceAFIS template"):
+      Template.from_bytes(data)
+
+
+def test_threads_match_serial() -> None:
+  pool = ridges()
+  # Self pairs, then partners and strangers: offsets 0 to 4 through the pool.
+  pairs = [(pool[i % len(pool)], pool[(i + i // len(pool)) % len(pool)]) for i in range(50)]
+  matchers = {id(probe): Matcher(probe) for probe in pool}
+  serial = [matchers[id(probe)].match(candidate) for probe, candidate in pairs]
+  assert any(score > 0 for score in serial)
+  barrier = threading.Barrier(8)
+  results: list[list[float] | None] = [None] * 8
+
+  def run(index: int) -> None:
+    barrier.wait()
+    results[index] = [matchers[id(probe)].match(candidate) for probe, candidate in pairs]
+
+  threads = [threading.Thread(target=run, args=(index,)) for index in range(8)]
+  for thread in threads:
+    thread.start()
+  for thread in threads:
+    thread.join()
+  assert all(result == serial for result in results)
+
+
+def test_matches_rust() -> None:
+  for name, pixels, width, height, dpi in synthetic():
+    if (SYNTHETIC / "templates" / f"{name}.error").exists():
+      with pytest.raises(ValueError, match=r"dpi|image size"):
+        Template.from_image(pixels, width, height, dpi)
+  rows = json.loads((SYNTHETIC / "scores.json").read_text())["scores"]
+  assert len(rows) == len(templates()) ** 2
+  matchers: dict[str, Matcher] = {}
+  for row in rows:
+    probe, candidate = row["probe"], row["candidate"]
+    if probe not in matchers:
+      matchers[probe] = Matcher(templates()[probe])
+    score = matchers[probe].match(templates()[candidate])
+    assert struct.pack(">d", score).hex() == row["score"], f"{probe} vs {candidate}"
