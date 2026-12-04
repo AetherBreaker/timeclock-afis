@@ -14,12 +14,12 @@ const MIN_RELATIVE_CONTRAST: f64 = 0.34;
 /// Pixels' worth of the highest-contrast blocks that set the typical contrast.
 const RELATIVE_CONTRAST_SAMPLE: i32 = 168_568;
 const RELATIVE_CONTRAST_PERCENTILE: f64 = 0.49;
-const BLOCK_ERRORS_VOTE_RADIUS: i32 = 1;
+const BLOCK_ERRORS_VOTE_RADIUS: usize = 1;
 const BLOCK_ERRORS_VOTE_MAJORITY: f64 = 0.7;
-const BLOCK_ERRORS_VOTE_BORDER_DISTANCE: i32 = 4;
-const MASK_VOTE_RADIUS: i32 = 7;
+const BLOCK_ERRORS_VOTE_BORDER_DISTANCE: usize = 4;
+const MASK_VOTE_RADIUS: usize = 7;
 const MASK_VOTE_MAJORITY: f64 = 0.51;
-const MASK_VOTE_BORDER_DISTANCE: i32 = 4;
+const MASK_VOTE_BORDER_DISTANCE: usize = 4;
 
 /// Each block's grey-level spread once the darkest and lightest `CLIPPED_CONTRAST` of its pixels are set aside, as a
 /// fraction of the full range.
@@ -160,65 +160,36 @@ pub fn block_mask(blocks: &Blocks, histograms: &Histograms) -> Grid<bool> {
 /// Majority vote: a cell is set when at least `majority` of the cells within `radius` (the square clipped to the grid)
 /// are set in `input`. Only cells at least `border_distance` from every edge and set in `mask`, if given, are voted;
 /// the rest stay unset.
-///
-/// Each window count is derived from its left, upper and upper-left neighbours' counts by inclusion–exclusion when all
-/// three were voted, else counted afresh. That reuse holds even where clipping shrinks the windows, because only the
-/// four corner cells that lie inside the grid are adjusted.
 pub fn vote(
     input: &Grid<bool>,
     mask: Option<&Grid<bool>>,
-    radius: i32,
+    radius: usize,
     majority: f64,
-    border_distance: i32,
+    border_distance: usize,
 ) -> Grid<bool> {
-    let (width, height) = (input.width as i32, input.height as i32);
-    let side = 2 * radius + 1;
-    let thresholds: Vec<i32> = (0..=side * side)
-        .map(|area| (majority * f64::from(area)).ceil() as i32)
-        .collect();
-    let at = |x: i32, y: i32| (y * width + x) as usize;
-    // Each voted cell's window count plus one, so zero marks a cell not voted.
-    let mut counts = vec![0i32; input.cells.len()];
-    let mut output = Grid::new(input.width, input.height, false);
-    for y in border_distance..height - border_distance {
-        let (super_top, super_bottom) = (y - radius - 1, y + radius);
-        let (y_min, y_max) = ((y - radius).max(0), (y + radius).min(height - 1));
-        for x in border_distance..width - border_distance {
-            if mask.is_some_and(|mask| !mask.cells[at(x, y)]) {
+    let (width, height) = (input.width, input.height);
+    // Summed-area table: `area_sums[(x, y)]` counts the set cells above and left of `(x, y)`.
+    let mut area_sums = Grid::new(width + 1, height + 1, 0u32);
+    for y in 0..height {
+        let mut row_sum = 0;
+        for x in 0..width {
+            row_sum += u32::from(input[(x, y)]);
+            area_sums[(x + 1, y + 1)] = area_sums[(x + 1, y)] + row_sum;
+        }
+    }
+    let mut output = Grid::new(width, height, false);
+    for y in border_distance..height.saturating_sub(border_distance) {
+        let (top, bottom) = (y.saturating_sub(radius), (y + radius + 1).min(height));
+        for x in border_distance..width.saturating_sub(border_distance) {
+            if mask.is_some_and(|mask| !mask[(x, y)]) {
                 continue;
             }
-            let left = if x > 0 { counts[at(x - 1, y)] } else { 0 };
-            let top = if y > 0 { counts[at(x, y - 1)] } else { 0 };
-            let diagonal = if x > 0 && y > 0 {
-                counts[at(x - 1, y - 1)]
-            } else {
-                0
-            };
-            let (x_min, x_max) = ((x - radius).max(0), (x + radius).min(width - 1));
-            let ones = if left > 0 && top > 0 && diagonal > 0 {
-                let (super_left, super_right) = (x - radius - 1, x + radius);
-                let set = |x: i32, y: i32| {
-                    (0..width).contains(&x) && (0..height).contains(&y) && input.cells[at(x, y)]
-                };
-                let mut ones = top + left - diagonal - 1;
-                ones += i32::from(set(super_left, super_top))
-                    - i32::from(set(super_left, super_bottom))
-                    - i32::from(set(super_right, super_top))
-                    + i32::from(set(super_right, super_bottom));
-                ones
-            } else {
-                let mut ones = 0;
-                for ny in y_min..=y_max {
-                    for nx in x_min..=x_max {
-                        ones += i32::from(input.cells[at(nx, ny)]);
-                    }
-                }
-                ones
-            };
-            counts[at(x, y)] = ones + 1;
-            if ones >= thresholds[((y_max - y_min + 1) * (x_max - x_min + 1)) as usize] {
-                output.cells[at(x, y)] = true;
-            }
+            let (left, right) = (x.saturating_sub(radius), (x + radius + 1).min(width));
+            let set = area_sums[(right, bottom)] + area_sums[(left, top)]
+                - area_sums[(left, bottom)]
+                - area_sums[(right, top)];
+            let window = (right - left) * (bottom - top);
+            output[(x, y)] = set >= (majority * window as f64).ceil() as u32;
         }
     }
     output
