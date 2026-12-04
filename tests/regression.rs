@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::path::Path;
 
 use serde_json::Value;
-use timeclock_afis::extract::orientation;
+use timeclock_afis::extract::{orientation, smoothing};
 use timeclock_afis::java_heap::JavaHeap;
 use timeclock_afis::numeric;
 
@@ -181,5 +181,39 @@ fn sampling_plan_matches_java() {
                 "split {index} sample {j} orientation"
             );
         }
+    }
+}
+
+/// Both oriented-smoothing line tables, every bucket's points in order, as SourceAFIS builds them.
+#[test]
+fn smoothing_lines_match_java() {
+    let tables = fixture("tables.json");
+    for (name, pass) in [
+        ("parallel", &smoothing::PARALLEL),
+        ("orthogonal", &smoothing::ORTHOGONAL),
+    ] {
+        let expected: Vec<Vec<(i64, i64)>> = tables["smoothing_lines"][name]
+            .as_array()
+            .expect("buckets")
+            .iter()
+            .map(|line| {
+                line.as_array()
+                    .expect("line")
+                    .iter()
+                    .map(|point| (point[0].as_i64().expect("x"), point[1].as_i64().expect("y")))
+                    .collect()
+            })
+            .collect();
+        let actual: Vec<Vec<(i64, i64)>> = pass
+            .lines()
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|point| (i64::from(point.x), i64::from(point.y)))
+                    .collect()
+            })
+            .collect();
+        assert!(!expected.is_empty(), "{name}: no buckets");
+        assert_eq!(actual, expected, "{name}");
     }
 }
