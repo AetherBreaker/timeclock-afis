@@ -171,7 +171,7 @@ def test_threads_match_serial() -> None:
   assert all(result == serial for result in results)
 
 
-def test_matches_rust() -> None:
+def test_matches_java() -> None:
   for name, pixels, width, height, dpi in synthetic():
     if (SYNTHETIC / "templates" / f"{name}.error").exists():
       with pytest.raises(ValueError, match=r"dpi|image size"):

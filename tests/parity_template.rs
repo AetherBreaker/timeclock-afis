@@ -135,7 +135,7 @@ fn persist_rejects_invalid() {
     let decoded = persist::decode(&valid).expect("the synthetic template is valid");
     assert_eq!(decoded.minutiae.len(), 2);
     assert_eq!((decoded.width, decoded.height), (300, 400));
-    // The encoder writes the types string last: `62 'E' 'B'` (in search order) then the map's 0xff break.
+    // The encoder writes the types string last: `62 'E' 'B'` then the map's 0xff break.
     let types_at = valid.len() - 4;
     assert_eq!(valid[types_at], 0x62);
 
