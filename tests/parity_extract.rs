@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::f64::consts::PI;
 use std::path::Path;
 
 use common::ScanRef;
@@ -286,6 +287,10 @@ fn equalize_blank() {
     }
 }
 
+/// Room for libm's last-bit differences in the sampling-plan orientations, which votes that cancel magnify; in ulps of
+/// each vote vector's larger component.
+const PIXELWISE_ULPS: u128 = 512;
+
 #[test]
 fn pixelwise_orientation() {
     let Some(data) = common::data_dir() else {
@@ -299,7 +304,7 @@ fn pixelwise_orientation() {
         feed::assert_vector_grid_ulps(
             &orientation::pixelwise(&equalized, &mask, &blocks),
             &feed::vector_grid(&feed.value("pixelwise-orientation")),
-            0,
+            PIXELWISE_ULPS,
             &id,
         );
         checked += 1;
@@ -370,7 +375,11 @@ fn java_angles(feed: &Feed, mask: &Grid<bool>) -> Grid<f64> {
     }
 }
 
-/// The whole chain from the equalised image, against [`java_angles`].
+/// Room for the pixelwise differences carried through block sums and smoothing into each block's angle; in ulps of π,
+/// as the error is absolute.
+const ANGLE_ULPS: u128 = 64;
+
+/// The whole chain from the equalised image, against [`java_angles`], within [`ANGLE_ULPS`].
 #[test]
 fn orientation_angles() {
     let Some(data) = common::data_dir() else {
@@ -381,11 +390,12 @@ fn orientation_angles() {
         let blocks = feed::blocks(&feed.value("blocks"));
         let equalized = feed::double_grid(&feed.value("equalized-image"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_grid_ulps(
+        feed::assert_grid_within(
             &orientation::compute(&equalized, &mask, &blocks),
             &java_angles(&feed, &mask),
-            0,
+            ANGLE_ULPS,
             &id,
+            |&a, &e| feed::scaled_ulps(&[a], &[e], PI),
         );
         checked += 1;
     }

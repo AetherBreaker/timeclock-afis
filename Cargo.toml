@@ -15,10 +15,9 @@
   stages = []
 
 [dependencies]
-  astro-float = "0.9.6"
-  ciborium    = "0.2.2"
-  libm        = "0.2.16"
-  pyo3        = { version = "0.30.1", features = ["extension-module"], optional = true }
+  ciborium = "0.2.2"
+  libm     = "0.2.16"
+  pyo3     = { version = "0.30.1", features = ["extension-module"], optional = true }
 
 [dev-dependencies]
   # zlib-rs, the backend zip already pulls in, instead of the default miniz_oxide.
