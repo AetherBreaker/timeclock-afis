@@ -1,4 +1,6 @@
-//! Fingerprint template extraction and matching, reproducing SourceAFIS for Java 3.18.1 exactly.
+//! Fingerprint template extraction and matching, reproducing SourceAFIS for Java 3.18.1's templates and scores. libm's
+//! sin, cos and pow (`numeric`) and a plain contrast average (`extract::segmentation`) replace Java's exact forms
+//! without changing any template or score in the parity checks; 0.1.0 is Java-exact by construction.
 
 // Internal modules: `pub` under `stages` for the parity tests, private otherwise. Spelled out per module (no macro) so
 // rustfmt sees the files.
@@ -128,7 +130,7 @@ impl Matcher {
         }
     }
 
-    /// Similarity of `candidate` to the probe, bit-identical to Java's; 0 for templates that don't match at all.
+    /// Similarity of `candidate` to the probe, as Java scores it; 0 for templates that don't match at all.
     pub fn score(&self, candidate: &Template) -> f64 {
         matcher::best(&self.probe, &candidate.searchable).0
     }

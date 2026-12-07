@@ -1,4 +1,4 @@
-"""Fingerprint template extraction and matching, reproducing SourceAFIS for Java 3.18.1 exactly."""
+"""Fingerprint template extraction and matching, reproducing SourceAFIS for Java 3.18.1's templates and scores."""
 
 # Local folder imports
 from ._native import Matcher, Template

@@ -1,7 +1,10 @@
 # timeclock-afis
 
 Fingerprint template extraction and matching for the timeclock, as a Rust library with Python bindings. It reproduces
-SourceAFIS for Java 3.18.1 exactly: the same template bytes (apart from the version field) and bit-identical scores.
+SourceAFIS for Java 3.18.1's results: in the parity checks, the same template bytes (apart from the version field) and
+bit-identical scores. Two of Java's numeric forms are simplified: sin, cos and pow come from `libm` rather than
+HotSpot's intrinsics, and the relative contrast average is a plain sum rather than Java's compensated one. Neither
+changed a template or score in those checks; 0.1.0 is the build that is Java-exact by construction.
 
 ## Install
 
