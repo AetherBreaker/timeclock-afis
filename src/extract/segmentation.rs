@@ -81,17 +81,10 @@ pub fn relative_mask(contrast: &Grid<f64>, blocks: &Blocks) -> Grid<bool> {
     let sample_count = (sorted.len() as i32).min(TYPICAL_CONTRAST_PIXELS / pixels_per_block);
     let considered =
         (round_half_up(f64::from(sample_count) * TYPICAL_CONTRAST_FRACTION) as i32).max(1);
-    // Java's `DoubleStream.average()`: Kahan-compensated sum (JDK 21's form, subtracting the compensation at the end)
-    // over a count kept as a double.
-    let (mut sum, mut compensation, mut count) = (0.0f64, 0.0f64, 0.0f64);
-    for &value in sorted.iter().take(considered as usize) {
-        count += 1.0;
-        let corrected = value - compensation;
-        let total = sum + corrected;
-        compensation = (total - sum) - corrected;
-        sum = total;
-    }
-    let limit = (sum - compensation) / count * RELATIVE_CONTRAST_FLOOR;
+    // A plain sum, highest first. Java's `DoubleStream.average()` compensates it (Kahan); dropping that changed no
+    // template or score in the parity checks.
+    sorted.truncate(considered as usize);
+    let limit = sorted.iter().sum::<f64>() / sorted.len() as f64 * RELATIVE_CONTRAST_FLOOR;
     Grid {
         width: contrast.width,
         height: contrast.height,
