@@ -27,7 +27,6 @@ public final class Recorder {
 	private static final long SEED = 20261204;
 	private static final int TOP_PAIRS = 500;
 	private static final int RANDOM_PAIRS = 500;
-	private static final double PI2 = 2 * Math.PI;
 	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
 	private record Scan(String id, int width, int height) {}
@@ -251,11 +250,7 @@ public final class Recorder {
 		System.out.println("synthetic: " + made.size() + " templates, " + (images.size() - made.size()) + " errors");
 	}
 
-	/**
-	 * The two image-independent tables (orientation sampling plan, smoothing lines) as SourceAFIS builds them, a log of
-	 * every sin, cos and pow call that builds them, and an atan2 sweep. The log comes from our own rebuild of both
-	 * tables, which must equal SourceAFIS's, so it records exactly the calls behind every table value.
-	 */
+	/** The two image-independent tables (orientation sampling plan, smoothing lines) as SourceAFIS builds them, and an atan2 sweep. */
 	private void tables() throws Exception {
 		Method planBuilder = PixelwiseOrientations.class.getDeclaredMethod("plan");
 		planBuilder.setAccessible(true);
@@ -269,23 +264,16 @@ public final class Recorder {
 		var parallel = (IntPoint[][])linesBuilder.invoke(null, Parameters.PARALLEL_SMOOTHING_RESOLUTION, Parameters.PARALLEL_SMOOTHING_RADIUS, Parameters.PARALLEL_SMOOTHING_STEP);
 		var orthogonal = (IntPoint[][])linesBuilder.invoke(null, Parameters.ORTHOGONAL_SMOOTHING_RESOLUTION, Parameters.ORTHOGONAL_SMOOTHING_RADIUS, Parameters.ORTHOGONAL_SMOOTHING_STEP);
 
-		var log = new MathLog();
 		List<String> splitRows = new ArrayList<>();
-		long[][][] rebuilt = rebuildPlan(log);
-		for (int split = 0; split < plan.length; ++split) {
+		for (Object[] split : plan) {
 			List<String> samples = new ArrayList<>();
-			for (int j = 0; j < plan[split].length; ++j) {
-				var offset = (IntPoint)offsetField.get(plan[split][j]);
-				var orientation = (DoublePoint)orientationField.get(plan[split][j]);
-				long[] mine = rebuilt[split][j];
-				if (offset.x != mine[0] || offset.y != mine[1] || Double.doubleToRawLongBits(orientation.x) != mine[2] || Double.doubleToRawLongBits(orientation.y) != mine[3])
-					throw new IllegalStateException("rebuilt sampling plan differs at split " + split + ", sample " + j);
+			for (Object sample : split) {
+				var offset = (IntPoint)offsetField.get(sample);
+				var orientation = (DoublePoint)orientationField.get(sample);
 				samples.add("{\"offset\": [" + offset.x + ", " + offset.y + "], \"orientation\": [" + q(hex(orientation.x)) + ", " + q(hex(orientation.y)) + "]}");
 			}
 			splitRows.add(block(samples, "      "));
 		}
-		String parallelJson = linesJson("parallel", parallel, rebuildLines(log, Parameters.PARALLEL_SMOOTHING_RESOLUTION, Parameters.PARALLEL_SMOOTHING_RADIUS, Parameters.PARALLEL_SMOOTHING_STEP));
-		String orthogonalJson = linesJson("orthogonal", orthogonal, rebuildLines(log, Parameters.ORTHOGONAL_SMOOTHING_RESOLUTION, Parameters.ORTHOGONAL_SMOOTHING_RADIUS, Parameters.ORTHOGONAL_SMOOTHING_STEP));
 
 		var random = new Random(SEED);
 		List<String> atan2 = new ArrayList<>();
@@ -298,123 +286,20 @@ public final class Recorder {
 
 		String json = "{\n"
 			+ "  \"format\": \"Doubles are IEEE-754 bits in hex. sampling_plan: " + plan.length + " splits of {offset [x, y], orientation [x, y]}."
-			+ " smoothing_lines: per angle bucket, the line's [x, y] points. calls: every Math sin/cos/pow behind those tables, in call order;"
-			+ " role offset = drawing a sample offset, orientation = a sample's orientation vector, smoothing = a line direction."
-			+ " atan2: [y, x, Math.atan2(y, x)].\",\n"
+			+ " smoothing_lines: per angle bucket, the line's [x, y] points. atan2: [y, x, Math.atan2(y, x)].\",\n"
 			+ "  \"sampling_plan\": " + block(splitRows, "    ") + ",\n"
-			+ "  \"smoothing_lines\": {\n" + parallelJson + ",\n" + orthogonalJson + "\n  },\n"
-			+ "  \"calls\": " + block(log.rows, "    ") + ",\n"
+			+ "  \"smoothing_lines\": {\n" + linesJson("parallel", parallel) + ",\n" + linesJson("orthogonal", orthogonal) + "\n  },\n"
 			+ "  \"atan2\": " + block(atan2, "    ") + "\n"
 			+ "}\n";
 		Files.writeString(fixtures.resolve("tables.json"), json);
-		System.out.println("tables: " + log.rows.size() + " calls logged, rebuilt tables equal SourceAFIS's");
+		System.out.println("tables: written");
 	}
 
-	/** Every sample as {offset x, offset y, orientation x bits, orientation y bits}, drawn like SourceAFIS's plan. */
-	private static long[][][] rebuildPlan(MathLog log) {
-		final int prime = 1610612741;
-		final long mask = (1 << 30) - 1;
-		final double scaling = 1.0 / (1 << 30);
-		// The int product overflows and wraps before it widens to the long state.
-		long state = prime * prime * prime;
-		long[][][] plan = new long[Parameters.ORIENTATION_SPLIT][Parameters.ORIENTATIONS_CHECKED][];
-		for (long[][] split : plan) {
-			for (int j = 0; j < split.length; ++j) {
-				long x;
-				long y;
-				boolean rejected;
-				do {
-					state *= prime;
-					double angle = ((state & mask) + 0.5) * scaling * Math.PI;
-					state *= prime;
-					double position = ((state & mask) + 0.5) * scaling;
-					log.role = "offset";
-					double distance = log.pow(Parameters.MAX_ORIENTATION_RADIUS / Parameters.MIN_ORIENTATION_RADIUS, position) * Parameters.MIN_ORIENTATION_RADIUS;
-					double cos = log.cos(angle);
-					double sin = log.sin(angle);
-					x = Math.round(distance * cos);
-					y = Math.round(distance * sin);
-					rejected = (x == 0 && y == 0) || y < 0;
-					for (int k = 0; k < j && !rejected; ++k)
-						rejected = split[k][0] == x && split[k][1] == y;
-				} while (rejected);
-				double angle = Math.atan2(y, x);
-				if (angle < 0)
-					angle += PI2;
-				double doubled = angle < Math.PI ? 2 * angle : 2 * (angle - Math.PI);
-				double turned = doubled + Math.PI;
-				if (turned >= PI2)
-					turned -= PI2;
-				log.role = "orientation";
-				double cos = log.cos(turned);
-				double sin = log.sin(turned);
-				split[j] = new long[] { x, y, Double.doubleToRawLongBits(cos), Double.doubleToRawLongBits(sin) };
-			}
-		}
-		return plan;
-	}
-
-	/** Per angle bucket: the origin, then each new rounded point along the direction with its mirror image. */
-	private static List<List<int[]>> rebuildLines(MathLog log, int resolution, int radius, double step) {
-		List<List<int[]>> lines = new ArrayList<>();
-		log.role = "smoothing";
-		for (int bucket = 0; bucket < resolution; ++bucket) {
-			double angle = 0.5 * (PI2 * (2 * bucket + 1) / (2 * resolution));
-			double dx = log.cos(angle);
-			double dy = log.sin(angle);
-			List<int[]> line = new ArrayList<>();
-			line.add(new int[] { 0, 0 });
-			for (double r = radius; r >= 0.5; r /= step) {
-				int[] point = { (int)Math.round(r * dx), (int)Math.round(r * dy) };
-				if (line.stream().noneMatch(seen -> Arrays.equals(seen, point))) {
-					line.add(point);
-					line.add(new int[] { -point[0], -point[1] });
-				}
-			}
-			lines.add(line);
-		}
-		return lines;
-	}
-
-	private static String linesJson(String name, IntPoint[][] java, List<List<int[]>> mine) {
-		if (mine.size() != java.length)
-			throw new IllegalStateException("rebuilt " + name + " smoothing lines have " + mine.size() + " buckets");
+	private static String linesJson(String name, IntPoint[][] lines) {
 		List<String> rows = new ArrayList<>();
-		for (int bucket = 0; bucket < java.length; ++bucket) {
-			List<String> points = new ArrayList<>();
-			for (int i = 0; i < java[bucket].length; ++i) {
-				IntPoint point = java[bucket][i];
-				if (mine.get(bucket).size() != java[bucket].length || mine.get(bucket).get(i)[0] != point.x || mine.get(bucket).get(i)[1] != point.y)
-					throw new IllegalStateException("rebuilt " + name + " smoothing line differs at bucket " + bucket);
-				points.add("[" + point.x + ", " + point.y + "]");
-			}
-			rows.add("[" + String.join(", ", points) + "]");
-		}
+		for (IntPoint[] line : lines)
+			rows.add("[" + Arrays.stream(line).map(point -> "[" + point.x + ", " + point.y + "]").collect(Collectors.joining(", ")) + "]");
 		return "    " + q(name) + ": " + block(rows, "      ");
-	}
-
-	/** Calls Math's sin, cos and pow and logs each call as a JSON row under the current role. */
-	private static final class MathLog {
-		final List<String> rows = new ArrayList<>();
-		String role;
-
-		double sin(double x) {
-			return record("sin", Math.sin(x), x);
-		}
-
-		double cos(double x) {
-			return record("cos", Math.cos(x), x);
-		}
-
-		double pow(double base, double exponent) {
-			return record("pow", Math.pow(base, exponent), base, exponent);
-		}
-
-		private double record(String function, double result, double... args) {
-			String argList = Arrays.stream(args).mapToObj(arg -> q(hex(arg))).collect(Collectors.joining(", "));
-			rows.add("{\"role\": " + q(role) + ", \"fn\": " + q(function) + ", \"args\": [" + argList + "], \"result\": " + q(hex(result)) + "}");
-			return result;
-		}
 	}
 
 	/**
