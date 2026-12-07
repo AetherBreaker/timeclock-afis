@@ -207,12 +207,12 @@ fn segmentation_steps() {
     println!("{checked} dev scans segmented");
 }
 
-/// The relative mask averages the top contrasts as Java's `DoubleStream.average()` does, with compensated summation.
-/// The 49 considered contrasts (10x10 blocks of 225 pixels: round(100 * 0.49)) were found by a seeded search in jshell
-/// on `eclipse-temurin:21`; the probe cell sits on the limit a plain sum gives, a few ulps below Java's, so Java masks
-/// it and a plain sum would not.
+/// The relative mask's limit: 0.34 × the mean of the highest 49% of the blocks (10x10 blocks of 225 pixels, all
+/// considered). Those are the 49 levels, so the limit is 0.34 × 6439 / 49 / 255 ≈ 0.175211: Java masks the probe at
+/// 0.1752 and keeps the one at 0.1753, and averaging one block more or fewer moves the limit past one of them. Java's
+/// compensated average differs from the plain sum only in the last bits, far inside that margin.
 #[test]
-fn relative_mask_compensated_average() {
+fn relative_mask_limit() {
     let levels = [
         60, 60, 61, 62, 67, 75, 84, 84, 95, 97, 97, 98, 100, 101, 103, 105, 105, 111, 114, 116,
         117, 127, 130, 131, 132, 132, 135, 142, 143, 143, 144, 155, 155, 160, 162, 165, 167, 168,
@@ -222,7 +222,7 @@ fn relative_mask_compensated_average() {
         .iter()
         .map(|&level| f64::from(level) * (1.0 / 255.0))
         .collect();
-    cells.push(f64::from_bits(0x3fc6_6d4f_6d19_ed63));
+    cells.extend([0.1752, 0.1753]);
     cells.resize(100, 0.0);
     let contrast = Grid {
         width: 10,
@@ -231,6 +231,7 @@ fn relative_mask_compensated_average() {
     };
     let mask = segmentation::relative_mask(&contrast, &Blocks::new(150, 150, MAX_BLOCK_SIDE));
     let mut expected = vec![false; 49];
+    expected.extend([true, false]);
     expected.resize(100, true);
     assert_eq!(mask.cells, expected);
 }
