@@ -64,7 +64,7 @@ class Matcher:
     """
 
   def match(self, candidate: Template) -> float:
-    """Scores `candidate` against the probe, bit-identical to SourceAFIS for Java, with the GIL released.
+    """Scores `candidate` against the probe as SourceAFIS for Java does, with the GIL released.
 
     Args:
       candidate: The template to score.
