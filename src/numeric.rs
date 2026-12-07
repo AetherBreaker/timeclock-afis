@@ -1,28 +1,13 @@
-//! Java-exact scalar maths: `Math.round`, the trigonometry SourceAFIS calls, and its angle arithmetic.
+//! SourceAFIS's scalar maths: Java's `Math.round`, the trigonometry it calls, and its angle arithmetic.
 //!
-//! HotSpot's `Math.sin`, `cos` and `pow` are intrinsics, correctly rounded on all but a few of SourceAFIS's inputs
-//! (listed in the regression tests; none changes a result it keeps), so they are computed here at 256 bits and rounded
-//! once to f64.
-//! `Math.atan2` is fdlibm, which `libm` reproduces. Never use the `f64` methods for these: they follow the platform
-//! libm. Arguments must be normal or zero: astro-float's `from_f64` mis-scales subnormals.
+//! sin, cos, pow and atan2 come from `libm`: pure Rust, the same on every platform. Never use the `f64` methods, which
+//! follow the platform libm. libm's atan2 is fdlibm, as Java's is. Its sin, cos and pow can differ from HotSpot's
+//! intrinsics in the last bit, which changed no template or score in the parity checks; 0.1.0, the Java-exact build,
+//! computed them correctly rounded instead.
 
-use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
 
-use astro_float::{BigFloat, Consts, RoundingMode, Sign, WORD_BIT_SIZE};
-
 use crate::geometry::Vec2;
-
-/// Working precision for sin, cos and pow.
-const PRECISION: usize = 256;
-
-/// No rounding at 256 bits: astro-float's correctly rounded modes retry at ever higher precision until the result is
-/// provably roundable, which never happens for a result exact at 256 bits (`pow(4.0, 0.5)` hangs). The unrounded
-/// value is within a few 256-bit ulps, so the single rounding to f64 is correct unless the true value is an exact f64
-/// midpoint, which pow can produce: those ulps can then tip it either way.
-const WORKING_ROUNDING: RoundingMode = RoundingMode::None;
-
-const _: () = assert!(WORD_BIT_SIZE == 64, "to_f64 reads 64-bit mantissa words");
 
 /// Java `Math.round(double)`: ties toward +∞, NaN to 0, saturating at the `i64` range.
 pub fn round_half_up(x: f64) -> i64 {
@@ -32,102 +17,24 @@ pub fn round_half_up(x: f64) -> i64 {
     (if x - floor >= 0.5 { floor + 1.0 } else { floor }) as i64
 }
 
-/// The correctly rounded sine, for Java's `Math.sin`.
+/// For Java's `Math.sin`.
 pub fn sin(x: f64) -> f64 {
-    if x == 0.0 {
-        return x; // keeps the sign of zero
-    }
-    let x = BigFloat::from_f64(x, PRECISION);
-    CONSTS.with_borrow_mut(|consts| to_f64(&x.sin(PRECISION, WORKING_ROUNDING, consts)))
+    libm::sin(x)
 }
 
-/// The correctly rounded cosine, for Java's `Math.cos`.
+/// For Java's `Math.cos`.
 pub fn cos(x: f64) -> f64 {
-    let x = BigFloat::from_f64(x, PRECISION);
-    CONSTS.with_borrow_mut(|consts| to_f64(&x.cos(PRECISION, WORKING_ROUNDING, consts)))
+    libm::cos(x)
 }
 
-/// The power, correctly rounded except at exact f64 midpoints (see `WORKING_ROUNDING`), for Java's `Math.pow`; for a
-/// positive finite base and a finite exponent (all SourceAFIS uses).
+/// For Java's `Math.pow`.
 pub fn pow(x: f64, y: f64) -> f64 {
-    if y == 0.0 {
-        return 1.0;
-    }
-    let (x, y) = (
-        BigFloat::from_f64(x, PRECISION),
-        BigFloat::from_f64(y, PRECISION),
-    );
-    CONSTS.with_borrow_mut(|consts| to_f64(&x.pow(&y, PRECISION, WORKING_ROUNDING, consts)))
+    libm::pow(x, y)
 }
 
-/// Java `Math.atan2` (fdlibm).
+/// Java's `Math.atan2` (fdlibm).
 pub fn atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)
-}
-
-thread_local! {
-    /// astro-float's cache of π and friends, kept so each call doesn't recompute them.
-    static CONSTS: RefCell<Consts> = RefCell::new(Consts::new().expect("astro-float constants cache"));
-}
-
-/// Rounds a 256-bit result to the nearest f64, ties to even, from its mantissa bits. astro-float has no f64
-/// conversion, and going through a decimal string would round twice.
-fn to_f64(value: &BigFloat) -> f64 {
-    if value.is_nan() {
-        return f64::NAN;
-    }
-    let sign = if value.sign() == Some(Sign::Neg) {
-        1u64 << 63
-    } else {
-        0
-    };
-    let infinity = f64::from_bits(sign | f64::INFINITY.to_bits());
-    if value.is_inf() {
-        return infinity;
-    }
-    if value.is_zero() {
-        return f64::from_bits(sign);
-    }
-    let (words, _, _, exponent, _) = value.as_raw_parts().expect("a finite value");
-    // The value is 0.1xxx (binary) × 2^exponent, most significant word last.
-    let mut top = 0u128;
-    let mut rest_nonzero = false;
-    for (index, &word) in words.iter().rev().enumerate() {
-        match index {
-            0 => top = u128::from(word) << 64,
-            1 => top |= u128::from(word),
-            _ => rest_nonzero |= word != 0,
-        }
-    }
-    let exponent = i64::from(exponent);
-    if exponent > 1024 {
-        return infinity;
-    }
-    // Bits kept: 53 for a normal result; fewer below 2^-1022, where every subnormal is a multiple of 2^-1074.
-    let kept = if exponent >= -1021 {
-        53
-    } else {
-        53 - (-1021 - exponent)
-    };
-    if kept < 0 {
-        return f64::from_bits(sign); // below 2^-1075: rounds to zero
-    }
-    let shift = (128 - kept) as u32;
-    let mut significand = top.checked_shr(shift).unwrap_or(0) as u64;
-    let half = (top >> (shift - 1)) & 1 == 1;
-    let sticky = top & ((1u128 << (shift - 1)) - 1) != 0 || rest_nonzero;
-    if half && (sticky || significand & 1 == 1) {
-        significand += 1;
-    }
-    let bits = if kept == 53 {
-        // significand is in [2^52, 2^53]. Adding (not or-ing) the fraction lets a carry to 2^53 bump the exponent,
-        // up to the infinity encoding when it overflows.
-        (((exponent + 1022) as u64) << 52) + (significand - (1 << 52))
-    } else {
-        // significand × 2^-1074 is the subnormal encoding itself; a carry to 2^52 is the smallest normal.
-        significand
-    };
-    f64::from_bits(sign | bits)
 }
 
 /// `2π` as Java's `DoubleAngle.PI2`.
@@ -237,34 +144,5 @@ pub mod f32_angle {
     /// Whether the angle lies in `[0, 2π)`.
     pub fn is_normalized(angle: f32) -> bool {
         (0.0..PI2).contains(&angle)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// IEEE multiplication and sqrt are correctly rounded, so they pin `to_f64` across normal, subnormal and
-    /// overflowing results.
-    #[test]
-    fn rounding_to_f64_matches_ieee_operations() {
-        let mut x = 1.234_567_890_123e-170;
-        while x < 1e160 {
-            assert_eq!(pow(x, 2.0).to_bits(), (x * x).to_bits(), "{x:e}^2");
-            assert_eq!(pow(x, 0.5).to_bits(), x.sqrt().to_bits(), "{x:e}^0.5");
-            x *= 1.618_033_988_749_895;
-        }
-        // Exact results, which would never finish under a correctly rounded working mode.
-        assert_eq!(pow(4.0, 0.5), 2.0);
-        assert_eq!(pow(2.0, -1074.0), f64::from_bits(1));
-        assert_eq!(pow(2.0, 1024.0), f64::INFINITY);
-    }
-
-    #[test]
-    fn sin_keeps_tiny_and_signed_arguments() {
-        for x in [1e-300, -1e-300, -0.0, 0.0] {
-            assert_eq!(sin(x).to_bits(), x.to_bits(), "{x:e}");
-        }
-        assert_eq!(cos(0.0), 1.0);
     }
 }
