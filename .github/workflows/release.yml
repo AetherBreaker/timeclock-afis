@@ -57,12 +57,29 @@ jobs:
           v="$(uv version --short)"
           [ "v$v" = "$TAG" ] || { echo "tag $TAG does not match pyproject.toml version $v" >&2; exit 1; }
 
+      # A Python extension links one interpreter's ABI, so it is built against the oldest
+      # Python the project supports (requires-python's lower bound) and installs there. The
+      # manylinux container has every CPython on PATH as pythonX.Y; Windows needs it installed.
+      - name: The oldest Python requires-python allows
+        id: python
+        shell: bash
+        run: |
+          v="$(sed -nE 's/^\s*requires-python\s*=\s*">=\s*([0-9]+\.[0-9]+)".*/\1/p' pyproject.toml)"
+          [ -n "$v" ] || { echo "requires-python is not a \">=X.Y\" bound" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v7
+        if: runner.os == 'Windows'
+        id: setup-python
+        with:
+          python-version: ${{ steps.python.outputs.version }}
+
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           # Empty on Windows, where the input is ignored.
           manylinux: ${{ matrix.manylinux }}
-          args: --release --strip --out dist
+          args: --release --strip --out dist -i ${{ runner.os == 'Windows' && steps.setup-python.outputs.python-path || format('python{0}', steps.python.outputs.version) }}
 
       - uses: actions/upload-artifact@v7
         with:
