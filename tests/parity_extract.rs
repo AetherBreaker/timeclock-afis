@@ -45,9 +45,10 @@ fn decode() {
             .find(|scan| scan.id == id)
             .unwrap_or_else(|| panic!("dev scan {id} not in index.tsv"));
         let decoded = image::decode(&scan.pixels(), scan.width, scan.height);
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(
             &decoded,
             &feed::double_grid(&feed.value("decoded-image")),
+            0,
             &id,
         );
         checked += 1;
@@ -70,7 +71,7 @@ fn rescale() {
             (expected.width, expected.height),
             "{id}: not rescaled"
         );
-        feed::assert_grid_bits(&image::rescale(&decoded, SCAN_DPI), &expected, &id);
+        feed::assert_grid_ulps(&image::rescale(&decoded, SCAN_DPI), &expected, 0, &id);
         checked += 1;
     }
     println!("{checked} dev scans rescaled");
@@ -169,9 +170,10 @@ fn segmentation_steps() {
         let relative = feed::bool_grid(&feed.value("relative-contrast-mask"));
         let combined = feed::bool_grid(&feed.value("combined-mask"));
         let filtered = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(
             &segmentation::contrast(&local),
             &contrast,
+            0,
             &format!("{id} contrast"),
         );
         feed::assert_grid_eq(
@@ -244,9 +246,10 @@ fn equalize() {
         let scaled = feed::double_grid(&feed.value("scaled-image"));
         let corners = feed::histograms(&feed.value("smoothed-histogram"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(
             &equalize::equalize(&blocks, &scaled, &corners, &mask),
             &feed::double_grid(&feed.value("equalized-image")),
+            0,
             &id,
         );
         checked += 1;
@@ -293,9 +296,10 @@ fn pixelwise_orientation() {
         let blocks = feed::blocks(&feed.value("blocks"));
         let equalized = feed::double_grid(&feed.value("equalized-image"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_vector_grid_bits(
+        feed::assert_vector_grid_ulps(
             &orientation::pixelwise(&equalized, &mask, &blocks),
             &feed::vector_grid(&feed.value("pixelwise-orientation")),
+            0,
             &id,
         );
         checked += 1;
@@ -313,9 +317,10 @@ fn block_orientation() {
         let blocks = feed::blocks(&feed.value("blocks"));
         let pixelwise = feed::vector_grid(&feed.value("pixelwise-orientation"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_vector_grid_bits(
+        feed::assert_vector_grid_ulps(
             &orientation::blocks(&pixelwise, &mask, &blocks),
             &feed::vector_grid(&feed.value("block-orientation")),
+            0,
             &id,
         );
         checked += 1;
@@ -332,9 +337,10 @@ fn smoothed_orientation() {
     for (id, feed) in dev_feeds(&data) {
         let sums = feed::vector_grid(&feed.value("block-orientation"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_vector_grid_bits(
+        feed::assert_vector_grid_ulps(
             &orientation::smooth(&sums, &mask),
             &feed::vector_grid(&feed.value("smoothed-orientation")),
+            0,
             &id,
         );
         checked += 1;
@@ -375,9 +381,10 @@ fn orientation_angles() {
         let blocks = feed::blocks(&feed.value("blocks"));
         let equalized = feed::double_grid(&feed.value("equalized-image"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(
             &orientation::compute(&equalized, &mask, &blocks),
             &java_angles(&feed, &mask),
+            0,
             &id,
         );
         checked += 1;
@@ -421,9 +428,10 @@ fn parallel_smoothing() {
         let blocks = feed::blocks(&feed.value("blocks"));
         let equalized = feed::double_grid(&feed.value("equalized-image"));
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(
             &smoothing::parallel(&equalized, &java_angles(&feed, &mask), &mask, &blocks),
             &feed::double_grid(&feed.value("parallel-smoothing")),
+            0,
             &id,
         );
         checked += 1;
@@ -445,17 +453,19 @@ fn orthogonal_smoothing() {
         let mask = feed::bool_grid(&feed.value("filtered-mask"));
         let parallel = feed::double_grid(&feed.value("parallel-smoothing"));
         let expected = feed::double_grid(&feed.value("orthogonal-smoothing"));
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(
             &smoothing::orthogonal(&parallel, &java_angles(&feed, &mask), &mask, &blocks),
             &expected,
+            0,
             &format!("{id} from Java's inputs"),
         );
         let angles = orientation::compute(&equalized, &mask, &blocks);
         let chained = smoothing::parallel(&equalized, &angles, &mask, &blocks);
-        feed::assert_grid_bits(&chained, &parallel, &format!("{id} chained parallel"));
-        feed::assert_grid_bits(
+        feed::assert_grid_ulps(&chained, &parallel, 0, &format!("{id} chained parallel"));
+        feed::assert_grid_ulps(
             &smoothing::orthogonal(&chained, &angles, &mask, &blocks),
             &expected,
+            0,
             &format!("{id} chained"),
         );
         checked += 1;
