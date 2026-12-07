@@ -123,14 +123,14 @@ wheels = [
 
 [[package]]
 name = "devkit-templates"
-version = "1.3.2"
+version = "1.3.3"
 source = { registry = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" }
 dependencies = [
     { name = "aeth-devkit" },
 ]
-sdist = { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/d20/7c4b3281966a5/devkit_templates-1.3.2.tar.gz", hash = "sha256:d207c4b3281966a5fac2a9c5196589325bb9814a8e5f2b3e2d4471285aad4680" }
+sdist = { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/a05/65adbb014740d/devkit_templates-1.3.3.tar.gz", hash = "sha256:a0565adbb014740d5a7b2449ae1c1da43b769236fe6424ef1129b045bfb3e1e0" }
 wheels = [
-    { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/c28/bea5227bbb6e8/devkit_templates-1.3.2-py3-none-any.whl", hash = "sha256:c28bea5227bbb6e8bdd347e217d6af9c8191a1eacf726048ab7108a91bd2cd6a" },
+    { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/a37/4807e7b2128a8/devkit_templates-1.3.3-py3-none-any.whl", hash = "sha256:a374807e7b2128a8b78736446b7340165f3ec379e3368ddf5ea182edbf1845c9" },
 ]
 
 [[package]]
@@ -415,7 +415,7 @@ dev = [
     { name = "aeth-devkit", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
     { name = "devkit-claude-hooks", specifier = ">=1.0.1", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
     { name = "devkit-poe-complete", specifier = ">=1.1.0", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
-    { name = "devkit-templates", specifier = ">=1.3.2", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
+    { name = "devkit-templates", specifier = ">=1.3.3", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
     { name = "maturin", specifier = ">=1.7,<2" },
     { name = "numpy", specifier = "==2.5.5" },
     { name = "poethepoet", specifier = ">=0.46.0" },
