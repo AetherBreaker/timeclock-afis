@@ -474,22 +474,52 @@ fn differing_cells<T>(
         .collect()
 }
 
-/// Distance in representable doubles: the bits mapped to integers that order as the doubles do.
-fn ulps(actual: f64, expected: f64) -> u128 {
+/// Distance in representable doubles: the bits mapped to integers that order as the doubles do, -0.0 one below +0.0,
+/// so 0 means identical bits.
+pub fn ulps(actual: f64, expected: f64) -> u128 {
     let ordered = |value: f64| {
         let bits = value.to_bits() as i64;
-        i128::from(if bits < 0 { i64::MIN - bits } else { bits })
+        i128::from(if bits < 0 { i64::MIN - bits - 1 } else { bits })
     };
     (ordered(actual) - ordered(expected)).unsigned_abs()
 }
 
-/// Asserts two grids have the same size and bit-identical cells.
-pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str) {
-    let differing = differing_cells(actual, expected, context, |a, e| a.to_bits() != e.to_bits());
+/// The largest distance between `actual` and `expected` components, in ulps of `scale` (the gap above it): 0 only for
+/// identical bits, at least 1 otherwise, and the most for any non-finite component. For values whose error is absolute
+/// rather than relative to themselves, such as an angle or a vector component that cancels to near zero.
+pub fn scaled_ulps(actual: &[f64], expected: &[f64], scale: f64) -> u128 {
+    if actual
+        .iter()
+        .zip(expected)
+        .all(|(a, e)| a.to_bits() == e.to_bits())
+    {
+        return 0;
+    }
+    if !actual.iter().chain(expected).all(|value| value.is_finite()) {
+        return u128::MAX;
+    }
+    let ulp = f64::from_bits(scale.to_bits() + 1) - scale;
+    let worst = actual
+        .iter()
+        .zip(expected)
+        .map(|(a, e)| (a - e).abs())
+        .fold(0.0, f64::max);
+    (worst / ulp).ceil().max(1.0) as u128
+}
+
+/// Asserts two grids have the same size and every pair of cells at most `max_ulps` apart by `distance`.
+pub fn assert_grid_within<T>(
+    actual: &Grid<T>,
+    expected: &Grid<T>,
+    max_ulps: u128,
+    context: &str,
+    distance: impl Fn(&T, &T) -> u128,
+) {
+    let differing = differing_cells(actual, expected, context, |a, e| distance(a, e) > max_ulps);
     if let Some(&first) = differing.first() {
-        let ulps = |i: usize| ulps(actual.cells[i], expected.cells[i]);
+        let ulps = |i: usize| distance(&actual.cells[i], &expected.cells[i]);
         panic!(
-            "{context}: {} cells differ, first at ({}, {}) by {} ulps, at most {} ulps",
+            "{context}: {} cells differ by over {max_ulps} ulps, first at ({}, {}) by {} ulps, at most {} ulps",
             differing.len(),
             first % actual.width,
             first / actual.width,
@@ -499,25 +529,22 @@ pub fn assert_grid_bits(actual: &Grid<f64>, expected: &Grid<f64>, context: &str)
     }
 }
 
-/// Asserts two vector grids have the same size and bit-identical cells, both components.
-pub fn assert_vector_grid_bits(actual: &Grid<Vec2>, expected: &Grid<Vec2>, context: &str) {
-    let bits = |v: &Vec2| (v.x.to_bits(), v.y.to_bits());
-    let differing = differing_cells(actual, expected, context, |a, e| bits(a) != bits(e));
-    if let Some(&first) = differing.first() {
-        // The larger of the two components' distances.
-        let ulps = |i: usize| {
-            let (a, e) = (actual.cells[i], expected.cells[i]);
-            ulps(a.x, e.x).max(ulps(a.y, e.y))
-        };
-        panic!(
-            "{context}: {} cells differ, first at ({}, {}) by {} ulps, at most {} ulps",
-            differing.len(),
-            first % actual.width,
-            first / actual.width,
-            ulps(first),
-            differing.iter().map(|&i| ulps(i)).max().unwrap()
-        );
-    }
+/// Asserts two grids have the same size and cells at most `max_ulps` apart (0: identical bits).
+pub fn assert_grid_ulps(actual: &Grid<f64>, expected: &Grid<f64>, max_ulps: u128, context: &str) {
+    assert_grid_within(actual, expected, max_ulps, context, |&a, &e| ulps(a, e));
+}
+
+/// Asserts two vector grids have the same size and cells at most `max_ulps` apart (0: identical bits), counted in ulps
+/// of each expected vector's larger component: a component that cancels to near zero is judged at its vector's scale.
+pub fn assert_vector_grid_ulps(
+    actual: &Grid<Vec2>,
+    expected: &Grid<Vec2>,
+    max_ulps: u128,
+    context: &str,
+) {
+    assert_grid_within(actual, expected, max_ulps, context, |a, e| {
+        scaled_ulps(&[a.x, a.y], &[e.x, e.y], e.x.abs().max(e.y.abs()))
+    });
 }
 
 /// Asserts two grids have the same size and equal cells.
