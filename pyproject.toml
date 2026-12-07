@@ -1,6 +1,6 @@
 [project]
   name            = "timeclock-afis"
-  version         = "0.1.0"
+  version         = "0.2.0"
   description     = "Fingerprint template extraction and matching, a Rust implementation of the SourceAFIS 3.18.1 method"
   readme          = "README.md"
   requires-python = ">=3.14"
