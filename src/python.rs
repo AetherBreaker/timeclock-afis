@@ -71,6 +71,21 @@ impl Template {
     fn to_bytes(&self) -> Vec<u8> {
         self.0.to_bytes()
     }
+
+    #[getter]
+    fn width(&self) -> i32 {
+        self.0.width()
+    }
+
+    #[getter]
+    fn height(&self) -> i32 {
+        self.0.height()
+    }
+
+    #[getter]
+    fn minutiae(&self) -> Vec<(i32, i32, f32)> {
+        self.0.minutiae().collect()
+    }
 }
 
 // Both classes are `frozen` over `Sync` data, so the detached closures read them while other threads do too.

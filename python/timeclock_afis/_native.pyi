@@ -10,6 +10,22 @@ from typing import Self, SupportsFloat, SupportsIndex, final
 class Template:
   """A fingerprint template, ready to match. Immutable, and safe to share across threads."""
 
+  @property
+  def width(self) -> int:
+    """The template's width in its own 500-dpi pixels, after any rescaling from the scanner's dpi."""
+
+  @property
+  def height(self) -> int:
+    """The template's height in its own 500-dpi pixels, after any rescaling from the scanner's dpi."""
+
+  @property
+  def minutiae(self) -> list[tuple[int, int, float]]:
+    """The detail points as `(x, y, direction)`, in stored order.
+
+    Positions are in the template's own pixels, directions in radians in `[0, 2π)`. Empty for a template with no usable
+    ridges.
+    """
+
   @staticmethod
   def from_image(pixels: bytes, width: SupportsIndex, height: SupportsIndex, dpi: SupportsFloat = 500.0) -> Template:
     """Extracts a template from a grey-scale scan, as SourceAFIS for Java does, with the GIL released.

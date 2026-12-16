@@ -185,3 +185,28 @@ def test_matches_java() -> None:
       matchers[probe] = Matcher(templates()[probe])
     score = matchers[probe].match(templates()[candidate])
     assert struct.pack(">d", score).hex() == row["score"], f"{probe} vs {candidate}"
+
+
+def test_size_is_the_templates_own() -> None:
+  assert (templates()["ridges-0a"].width, templates()["ridges-0a"].height) == (384, 290)  # 500 dpi: unscaled
+  pixels = next(p for name, p, *_ in synthetic() if name == "ridges-0a")
+  scaled = Template.from_image(pixels, 384, 290, 512.0)
+  assert (scaled.width, scaled.height) == (375, 283)
+
+
+def test_minutiae_lie_inside_the_template() -> None:
+  for t in ridges():
+    assert t.minutiae
+    assert all(0 <= x < t.width and 0 <= y < t.height and 0 <= d < 2 * math.pi for x, y, d in t.minutiae)
+
+
+def test_shape_survives_a_round_trip() -> None:
+  for t in templates().values():
+    if not (0 < t.width <= MAX_POSITION and 0 < t.height <= MAX_POSITION):  # A 16-bit-narrowed size is unloadable
+      continue
+    back = Template.from_bytes(t.to_bytes())
+    assert (back.width, back.height, back.minutiae) == (t.width, t.height, t.minutiae)
+
+
+def test_blank_template_has_no_minutiae() -> None:
+  assert Template.from_image(b"\xff" * (384 * 290), 384, 290, 512.0).minutiae == []
