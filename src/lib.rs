@@ -115,6 +115,25 @@ impl Template {
     pub fn to_bytes(&self) -> Vec<u8> {
         template::persist::encode(&self.searchable.features)
     }
+
+    /// The stored width, in the template's own 500-dpi pixels.
+    pub fn width(&self) -> i32 {
+        self.searchable.features.width
+    }
+
+    /// The stored height, in the template's own 500-dpi pixels.
+    pub fn height(&self) -> i32 {
+        self.searchable.features.height
+    }
+
+    /// Each minutia's position and direction (radians in `[0, 2π)`), in stored order.
+    pub fn minutiae(&self) -> impl ExactSizeIterator<Item = (i32, i32, f32)> + '_ {
+        self.searchable
+            .features
+            .minutiae
+            .iter()
+            .map(|minutia| (minutia.position.x, minutia.position.y, minutia.direction))
+    }
 }
 
 /// A probe template prepared to score candidates against.
