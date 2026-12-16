@@ -12,11 +12,11 @@ class Template:
 
   @property
   def width(self) -> int:
-    """The template's width in its own 500-dpi pixels, after any rescaling from the scanner's dpi."""
+    """The template's width in its own 500-dpi pixels, after any rescaling; narrowed to 16 bits as Java stores it."""
 
   @property
   def height(self) -> int:
-    """The template's height in its own 500-dpi pixels, after any rescaling from the scanner's dpi."""
+    """The template's height in its own 500-dpi pixels, after any rescaling; narrowed to 16 bits as Java stores it."""
 
   @property
   def minutiae(self) -> list[tuple[int, int, float]]:
