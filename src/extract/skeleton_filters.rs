@@ -1,6 +1,7 @@
 //! The filters that clean a traced skeleton, run in this order: dots, pores, gaps, tails, fragments. Each walks the
 //! minutiae in skeleton order and changes the graph as it goes, so a later minutia sees the earlier changes.
 
+use crate::cancel::check;
 use crate::extract::skeleton::Skeleton;
 use crate::geometry::Point;
 use crate::grid::Grid;
@@ -162,6 +163,7 @@ pub fn remove_gaps(skeleton: &mut Skeleton) {
         }
     }
     while let Some(gap) = queue.pop() {
+        check();
         // Either ending may have been joined by an earlier gap.
         if skeleton.minutiae()[gap.end1].ridges().len() != 1
             || skeleton.minutiae()[gap.end2].ridges().len() != 1

@@ -1,6 +1,7 @@
 //! Binarisation: ridges are the pixels the along-ridge smoothing leaves brighter than the across-ridge smoothing,
 //! within the mask; then vote-filter cleanup, and the inverted image the valley skeleton is traced from.
 
+use crate::cancel::check;
 use crate::extract::segmentation::vote;
 use crate::grid::Grid;
 
@@ -68,6 +69,7 @@ pub fn cleanup(binary: &mut Grid<bool>, mask: &Grid<bool>) {
     let (width, height) = (binary.width, binary.height);
     let mut changed = true;
     while changed {
+        check();
         changed = false;
         for y in 0..height.saturating_sub(1) {
             for x in 0..width.saturating_sub(1) {

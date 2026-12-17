@@ -32,11 +32,36 @@ score = Matcher(probe).match(candidate)  # float; the caller applies its own thr
 - Extraction and matching release the GIL. `Template` is immutable and safe to share across threads.
 - A loaded template is ready to match.
 
+### Stopping a call
+
+Python can't stop a thread running inside the extension, so each long call takes a keyword-only `cancel`, a stop flag
+any thread can set:
+
+```python
+import threading
+
+from timeclock_afis import Cancel, Cancelled
+
+cancel = Cancel()
+threading.Timer(2.0, cancel.cancel).start()  # e.g. a time limit
+try:
+  score = Matcher(probe, cancel=cancel).match(candidate, cancel=cancel)
+except Cancelled:
+  ...  # stopped; the call's partial work is dropped
+```
+
+`Template.from_image`, `Matcher(...)` and `Matcher.match` stop soon after the flag is set, and at once if it already
+is. A flag stays set, so use a new `Cancel` per call. Without `cancel` a call runs as before.
+
 ## Rust API
 
 `Template::from_image(pixels, width, height, dpi)`, `Template::from_bytes(bytes)` and `Template::to_bytes()` build and
 serialise templates. `Matcher::new(&probe)` prepares a probe and `Matcher::score(&candidate)` returns an `f64`.
 Fallible calls return `Error` (`Template`, `ImageSize` or `Dpi`).
+
+`with_cancel(&cancel, || ...)` runs any of them under a `Cancel` (`Cancel::new()`, `cancel()`, `is_cancelled()`;
+clones share the flag) and returns `Err(Cancelled)` if the flag stops it. The loops check the flag and unwind out of
+the work, so the crate needs `panic = "unwind"`; it refuses to build with `abort`.
 
 ## Credit
 

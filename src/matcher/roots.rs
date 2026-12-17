@@ -2,6 +2,7 @@
 
 use super::hash::bucket;
 use super::{LENGTH_TOLERANCE, Pair, Probe, angles_match};
+use crate::cancel::check;
 use crate::template::Searchable;
 use crate::template::edges::EdgeShape;
 
@@ -26,6 +27,7 @@ pub fn roots(probe: &Probe, candidate: &Searchable) -> Vec<Pair> {
     let mut lookups = 0;
     for short_edges in [false, true] {
         for period in 1..count {
+            check();
             for phase in 0..=period {
                 for reference in (phase..count).step_by(period + 1) {
                     let neighbor = (reference + period) % count;

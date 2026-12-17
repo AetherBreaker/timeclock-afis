@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use super::{ANGLE_TOLERANCE, LENGTH_TOLERANCE};
+use crate::cancel::check;
 use crate::numeric::f32_angle;
 use crate::template::Searchable;
 use crate::template::edges::EdgeShape;
@@ -69,8 +70,10 @@ impl Probe {
                 for length_bin in first_length..=last_length {
                     let mut reference_bin = first_reference;
                     while reference_bin != end_reference {
+                        check();
                         let mut neighbor_bin = first_neighbor;
                         while neighbor_bin != end_neighbor {
+                            check();
                             hash.entry(key(reference_bin, neighbor_bin, length_bin))
                                 .or_default()
                                 .push(edge);
