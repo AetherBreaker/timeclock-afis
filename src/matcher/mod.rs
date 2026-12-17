@@ -18,6 +18,7 @@ pub use pairing::crawl;
 #[cfg(feature = "stages")]
 pub use scoring::ScoreDetail;
 
+use crate::cancel::check;
 use crate::numeric::f32_angle;
 use crate::template::Searchable;
 
@@ -58,6 +59,7 @@ pub fn best(probe: &Probe, candidate: &Searchable) -> (f64, Option<usize>) {
     let mut high = 0.0;
     let mut best = None;
     for (index, &root) in roots(probe, candidate).iter().enumerate() {
+        check();
         pairing.grow(probe, candidate, root);
         let shaped = score(probe, candidate, &pairing).shaped_score;
         if best.is_none() || shaped > high {

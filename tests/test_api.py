@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 # First party imports
-from timeclock_afis import Matcher, Template
+from timeclock_afis import Cancel, Cancelled, Matcher, Template
 
 SYNTHETIC = Path(__file__).parent / "fixtures" / "synthetic"
 MAX_POSITION = 10_000
@@ -210,3 +210,57 @@ def test_shape_survives_a_round_trip() -> None:
 
 def test_blank_template_has_no_minutiae() -> None:
   assert Template.from_image(b"\xff" * (384 * 290), 384, 290, 512.0).minutiae == []
+
+
+def test_cancel_flag_starts_clear_and_stays_set() -> None:
+  cancel = Cancel()
+  assert not cancel.cancelled
+  cancel.cancel()
+  cancel.cancel()
+  assert cancel.cancelled
+  with pytest.raises(AttributeError):
+    cancel.cancelled = False  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def test_an_unset_cancel_changes_nothing() -> None:
+  names = {"spiral-lattice", "thick-disc", *(name for name in templates() if name.startswith("ridges-"))}
+  for name, pixels, width, height, dpi in synthetic():
+    if name in names:
+      assert Template.from_image(pixels, width, height, dpi, cancel=Cancel()).to_bytes() == templates()[name].to_bytes(), name
+  pool = [templates()[name] for name in sorted(names)]
+  for probe in pool:
+    plain, flagged = Matcher(probe), Matcher(probe, cancel=Cancel())
+    assert [flagged.match(candidate, cancel=Cancel()) for candidate in pool] == [plain.match(candidate) for candidate in pool]
+
+
+def test_a_set_cancel_stops_each_call() -> None:
+  cancel = Cancel()
+  cancel.cancel()
+  name, pixels, width, height, dpi = synthetic()[0]
+  template = templates()[name]
+  with pytest.raises(Cancelled, match="the call was cancelled"):
+    Template.from_image(pixels, width, height, dpi, cancel=cancel)
+  with pytest.raises(Cancelled):
+    Matcher(template, cancel=cancel)
+  with pytest.raises(Cancelled):
+    Matcher(template).match(template, cancel=cancel)
+
+
+def test_a_cancel_from_another_thread_stops_the_work() -> None:
+  # 100 minutiae make each call slow enough that the cancel usually lands inside one, not between two.
+  template, cancel = templates()["spiral-lattice"], Cancel()
+  stopped = threading.Event()
+
+  def run() -> None:
+    try:
+      while True:
+        Matcher(template, cancel=cancel).match(template, cancel=cancel)
+    except Cancelled:
+      stopped.set()
+
+  worker = threading.Thread(target=run, daemon=True)
+  worker.start()
+  threading.Timer(0.1, cancel.cancel).start()
+  worker.join(5)
+  assert not worker.is_alive()
+  assert stopped.is_set()

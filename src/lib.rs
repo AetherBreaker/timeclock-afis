@@ -33,11 +33,18 @@ pub mod template;
 #[cfg(not(feature = "stages"))]
 mod template;
 
+mod cancel;
 #[cfg(feature = "python")]
 mod python;
 
+#[cfg(panic = "abort")]
+compile_error!(
+    "timeclock-afis needs panic = \"unwind\": a cancel unwinds out of the work, which would end an aborting process"
+);
+
 use std::fmt;
 
+pub use cancel::{Cancel, Cancelled, with_cancel};
 use template::Searchable;
 
 /// Why an input was rejected.

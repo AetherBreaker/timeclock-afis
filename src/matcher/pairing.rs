@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 
 use super::{Edge, LENGTH_TOLERANCE, Pair, Probe, angles_match};
+use crate::cancel::check;
 use crate::java_heap::JavaHeap;
 use crate::template::Searchable;
 
@@ -73,6 +74,7 @@ impl Pairing {
         self.taken[root.candidate] = true;
         self.extend_from(probe, candidate, root);
         while let Some(next) = self.queue.pop() {
+            check();
             let edge = next.edge;
             self.partner[edge.probe_to] = Some(edge.candidate_to);
             self.taken[edge.candidate_to] = true;
@@ -135,6 +137,7 @@ impl Pairing {
         while let Some(head) = self.queue.peek()
             && (self.partner[head.edge.probe_to].is_some() || self.taken[head.edge.candidate_to])
         {
+            check();
             let edge = head.edge;
             self.queue.pop();
             self.support(edge);

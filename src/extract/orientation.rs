@@ -5,6 +5,7 @@
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
+use crate::cancel::check;
 use crate::extract::blocks::Blocks;
 use crate::geometry::{Point, Vec2};
 use crate::grid::Grid;
@@ -44,6 +45,7 @@ pub fn sampling_plan() -> &'static [Vec<Sample>] {
             .map(|_| {
                 let mut split: Vec<Sample> = Vec::with_capacity(SAMPLES_PER_SPLIT);
                 while split.len() < SAMPLES_PER_SPLIT {
+                    check();
                     let angle = next() * PI;
                     let length = numeric::pow(MAX_SAMPLE_RADIUS / MIN_SAMPLE_RADIUS, next())
                         * MIN_SAMPLE_RADIUS;

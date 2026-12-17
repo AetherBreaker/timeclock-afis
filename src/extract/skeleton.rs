@@ -1,5 +1,6 @@
 //! The skeleton graph: minutiae (line ends and branchings) joined by ridges, traced from a thinned image.
 
+use crate::cancel::check;
 use crate::extract::SkeletonKind;
 use crate::geometry::{NEIGHBORS, Point};
 use crate::grid::Grid;
@@ -233,6 +234,7 @@ pub fn trace(thinned: &Grid<bool>, kind: SkeletonKind) -> Skeleton {
         // Java sums in 32 bits, wrapping (reachable only on huge filled images, never on thinned ones).
         let (mut sum_x, mut sum_y, mut count) = (0i32, 0i32, 0i32);
         while let Some(at) = pending.pop() {
+            check();
             sum_x = sum_x.wrapping_add(at.x);
             sum_y = sum_y.wrapping_add(at.y);
             count += 1;
@@ -262,6 +264,7 @@ pub fn trace(thinned: &Grid<bool>, kind: SkeletonKind) -> Skeleton {
             points.push(first);
             let (mut previous, mut current) = (origin, first);
             while !is_minutia[current] {
+                check();
                 // A chain pixel's two set neighbours are the one it was reached from and the next.
                 let next = NEIGHBORS
                     .iter()
