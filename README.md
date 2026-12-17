@@ -51,7 +51,8 @@ except Cancelled:
 ```
 
 `Template.from_image`, `Matcher(...)` and `Matcher.match` stop soon after the flag is set, and at once if it already
-is. A flag stays set, so use a new `Cancel` per call. Without `cancel` a call runs as before.
+is. Use one `Cancel` per time limit: a set flag stays set, so it can't be reused once it fires. Without `cancel` a call
+runs as before.
 
 ## Rust API
 

@@ -247,7 +247,8 @@ def test_a_set_cancel_stops_each_call() -> None:
 
 
 def test_a_cancel_from_another_thread_stops_the_work() -> None:
-  # 100 minutiae make each call slow enough that the cancel usually lands inside one, not between two.
+  # Proves a cancel from another thread stops the work, not where: a set flag also refuses the next call up front.
+  # Stopping inside a call is `each_call_stops_at_a_check` in src/cancel.rs.
   template, cancel = templates()["spiral-lattice"], Cancel()
   stopped = threading.Event()
 

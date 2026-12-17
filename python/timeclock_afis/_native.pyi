@@ -11,7 +11,7 @@ class Cancel:
   """A stop flag for `Template.from_image`, `Matcher` and `Matcher.match`. Safe to share across threads.
 
   A call given one checks it as it runs and raises `Cancelled` soon after it is set, dropping its partial work. A call
-  started with it already set raises at once. Once set, it stays set: use a new one per call.
+  started with it already set raises at once. Use one per time limit: it stays set, so it can't be reused once it fires.
   """
 
   def __new__(cls) -> Self:
